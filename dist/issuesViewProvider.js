@@ -2130,6 +2130,41 @@ class IssuesViewProvider {
       margin-top: 6px;
     }
 
+    .main-mode-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.2));
+    }
+    .main-mode-tabs {
+      display: flex;
+      gap: 4px;
+      flex: 1;
+    }
+    .main-mode-btn {
+      flex: 1;
+      padding: 5px 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border-radius: 6px;
+      border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25));
+      background: transparent;
+      color: var(--vscode-descriptionForeground);
+      cursor: pointer;
+    }
+    .main-mode-btn.active {
+      background: var(--vscode-button-background);
+      color: var(--vscode-button-foreground);
+      border-color: var(--vscode-button-background);
+    }
+    .main-mode-actions {
+      display: flex;
+      gap: 4px;
+      flex-shrink: 0;
+    }
     .btn {
       background: var(--btn-bg);
       color: var(--btn-fg);
@@ -2155,7 +2190,29 @@ class IssuesViewProvider {
   </style>
 </head>
 <body>
-  <!-- Row 1 (Top): Phạm vi dự án (Chỉ gồm Tất cả dự án & Workspace) -->
+  <!-- Top Bar (Cao nhất): Chuyển Tiến trình / Thống kê + Refresh + Settings -->
+  <div class="main-mode-bar">
+    <div class="main-mode-tabs">
+      <button class="main-mode-btn active" data-mode="sessions" id="modeSessionsBtn">Tiến trình</button>
+      <button class="main-mode-btn" data-mode="stats" id="modeStatsBtn">Thống kê</button>
+    </div>
+    <div class="main-mode-actions">
+      <button id="refreshBtn" class="icon-tool-btn" title="Làm mới danh sách (Refresh)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
+        </svg>
+      </button>
+      <button id="settingsBtn" class="icon-tool-btn" title="Cài đặt cấu hình (Settings)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0-.33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <div id="sessionsPane">
+  <!-- Row 1: Phạm vi dự án (Chỉ gồm Tất cả dự án & Workspace) -->
   <div class="workspace-bar" id="workspaceBar">
     <div class="ws-pills-wrap">
       <button class="ws-pill" id="wsBtnAll">
@@ -2168,20 +2225,9 @@ class IssuesViewProvider {
     </div>
   </div>
 
-  <!-- Row 2: Thanh tìm kiếm + Nút Refresh + Nút Cài đặt -->
+  <!-- Row 2: Thanh tìm kiếm -->
   <div class="search-bar-row">
     <input type="text" id="searchInput" class="search-input" placeholder="Tìm kiếm nội dung, issue, branch..." />
-    <button id="refreshBtn" class="icon-tool-btn" title="Làm mới danh sách (Refresh)">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
-      </svg>
-    </button>
-    <button id="settingsBtn" class="icon-tool-btn" title="Cài đặt cấu hình (Settings)">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="3"></circle>
-        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0-.33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-      </svg>
-    </button>
   </div>
 
   <!-- Row 3: Bộ lọc Git Worktree & Thống kê Token hôm nay (cùng một dòng) -->
@@ -2205,15 +2251,15 @@ class IssuesViewProvider {
     </div>
   </div>
 
-  <!-- 3 Tab Lọc: Hôm nay, Tất cả & Thống kê -->
+  <!-- 2 Tab Lọc: Hôm nay & Tất cả -->
   <div class="filter-tabs">
     <button class="filter-btn active" data-filter="today" id="tabTodayBtn">Hôm nay</button>
     <button class="filter-btn" data-filter="all" id="tabAllBtn">Tất cả</button>
-    <button class="filter-btn" data-filter="stats" id="tabStatsBtn">Thống kê</button>
   </div>
 
   <div id="contentContainer">
     <div style="text-align: center; color: #64748b; padding: 20px;">Đang tải danh sách sessions...</div>
+  </div>
   </div>
   <div id="statsContainer" style="display: none;"></div>
 
@@ -2222,8 +2268,10 @@ class IssuesViewProvider {
 
     // 1. Khai báo DOM Elements ở đầu script
     const searchInput = document.getElementById('searchInput');
+    const sessionsPane = document.getElementById('sessionsPane');
     const contentContainer = document.getElementById('contentContainer');
     const statsContainer = document.getElementById('statsContainer');
+    const modeBtns = document.querySelectorAll('.main-mode-btn');
     const refreshBtn = document.getElementById('refreshBtn');
     const settingsBtn = document.getElementById('settingsBtn');
     const filterBtns = document.querySelectorAll('.filter-btn');
@@ -2245,7 +2293,8 @@ class IssuesViewProvider {
     let allSessions = Array.isArray(savedState.sessions) ? savedState.sessions : [];
     let reviewedIds = new Set(Array.isArray(savedState.reviewedIds) ? savedState.reviewedIds : []);
     let expandedGroupIds = new Set(Array.isArray(savedState.expandedGroupIds) ? savedState.expandedGroupIds : []);
-    let currentFilter = (savedState.currentFilter === 'all' || savedState.currentFilter === 'stats') ? savedState.currentFilter : 'today';
+    let currentMode = savedState.currentMode === 'stats' ? 'stats' : 'sessions';
+    let currentFilter = (savedState.currentFilter === 'all') ? 'all' : 'today';
     let tokenStats = savedState.tokenStats || { day: [], week: [], month: [], models: [], projects: [] };
     let statsPeriod = savedState.statsPeriod || 'day';
     let statsChartColor = savedState.statsChartColor || 'emerald';
@@ -2347,6 +2396,7 @@ class IssuesViewProvider {
           sessions: allSessions,
           reviewedIds: Array.from(reviewedIds),
           expandedGroupIds: Array.from(expandedGroupIds),
+          currentMode,
           currentFilter,
           currentWorkspace,
           currentWorktree,
@@ -2368,8 +2418,10 @@ class IssuesViewProvider {
       if (settingsBtn) settingsBtn.title = t('settingsTitle');
       const tabToday = document.getElementById('tabTodayBtn');
       if (tabToday) tabToday.textContent = t('tabToday');
-      const tabStats = document.getElementById('tabStatsBtn');
-      if (tabStats) tabStats.textContent = (currentLang === 'en' ? 'Stats' : 'Thống kê');
+      const modeSessions = document.getElementById('modeSessionsBtn');
+      if (modeSessions) modeSessions.textContent = (currentLang === 'en' ? 'Sessions' : 'Tiến trình');
+      const modeStats = document.getElementById('modeStatsBtn');
+      if (modeStats) modeStats.textContent = (currentLang === 'en' ? 'Stats' : 'Thống kê');
       if (wsAllText) wsAllText.textContent = t('wsAll');
       if (worktreeFilterLabel) worktreeFilterLabel.textContent = (currentLang === 'en' ? 'Worktree:' : 'Worktree:');
     }
@@ -2959,19 +3011,16 @@ class IssuesViewProvider {
     function renderSessions() {
       try {
         updateLanguageUI();
+        modeBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-mode') === currentMode));
         filterBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-filter') === currentFilter));
-        if (currentFilter === 'stats') {
-          if (workspaceBar) workspaceBar.style.display = 'none';
-          if (searchInput) searchInput.style.display = 'none';
-          if (worktreeFilterRow) worktreeFilterRow.style.display = 'none';
-          if (contentContainer) contentContainer.style.display = 'none';
+        if (currentMode === 'stats') {
+          if (sessionsPane) sessionsPane.style.display = 'none';
           if (statsContainer) statsContainer.style.display = 'block';
           renderTokenStats();
           return;
         }
-        if (searchInput) searchInput.style.display = '';
         if (statsContainer) statsContainer.style.display = 'none';
-        if (contentContainer) contentContainer.style.display = 'block';
+        if (sessionsPane) sessionsPane.style.display = 'block';
         const query = (searchInput ? searchInput.value : '').toLowerCase().trim();
         const startOfToday = new Date();
         startOfToday.setHours(0, 0, 0, 0);
@@ -3291,6 +3340,14 @@ class IssuesViewProvider {
       });
     }
 
+    modeBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        currentMode = btn.getAttribute('data-mode');
+        saveState();
+        renderSessions();
+      });
+    });
+
     filterBtns.forEach(btn => {
       btn.addEventListener('click', () => {
         filterBtns.forEach(b => b.classList.remove('active'));
@@ -3390,14 +3447,12 @@ class IssuesViewProvider {
     window.addEventListener('message', event => {
       const message = event.data;
       if (message.type === 'switchTab' && message.tab) {
-        currentFilter = message.tab;
-        filterBtns.forEach(btn => {
-          if (btn.getAttribute('data-filter') === currentFilter) {
-            btn.classList.add('active');
-          } else {
-            btn.classList.remove('active');
-          }
-        });
+        if (message.tab === 'stats') {
+          currentMode = 'stats';
+        } else {
+          currentMode = 'sessions';
+          currentFilter = message.tab;
+        }
         saveState();
         renderSessions();
         return;
@@ -3413,7 +3468,7 @@ class IssuesViewProvider {
         if (message.dailyBudgetUSD !== undefined) dailyBudgetUSD = message.dailyBudgetUSD;
         if (message.monthlyBudgetUSD !== undefined) monthlyBudgetUSD = message.monthlyBudgetUSD;
         saveState();
-        if (currentFilter === 'stats') renderTokenStats();
+        if (currentMode === 'stats') renderTokenStats();
       } else if (message.type === 'updateSessions') {
         allSessions = Array.isArray(message.sessions) ? message.sessions : [];
         if (Array.isArray(message.reviewedIds)) {
