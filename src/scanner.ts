@@ -986,16 +986,92 @@ export class SessionScanner {
     return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
   }
 
+  private static tokenStatsFileCache = new Map<string, {
+    mtimeMs: number;
+    size: number;
+    day: Map<string, import('./types').TokenStatsBucket>;
+    week: Map<string, import('./types').TokenStatsBucket>;
+    month: Map<string, import('./types').TokenStatsBucket>;
+    models: Map<string, import('./types').TokenBreakdownItem>;
+    projects: Map<string, import('./types').TokenBreakdownItem>;
+  }>();
+
+  private static resolveProjectsDir(customStoragePath?: string): string {
+    const raw = (customStoragePath || '').trim();
+    if (!raw) return path.join(os.homedir(), '.claude', 'projects');
+    const expanded = raw.startsWith('~') ? path.join(os.homedir(), raw.slice(1)) : raw;
+    const normalized = path.resolve(expanded);
+    return path.basename(normalized) === 'projects' ? normalized : path.join(normalized, 'projects');
+  }
+
+  private static formatProjectLabel(folderName: string): string {
+    const parts = folderName.split('-').filter(Boolean);
+    return parts.length > 0 ? parts[parts.length - 1] : folderName;
+  }
+
+  private static formatModelLabel(model: string): string {
+    if (!model) return 'unknown';
+    return model.replace(/^claude-/, '');
+  }
+
   public static async scanTokenStats(customStoragePath?: string): Promise<import('./types').TokenStatsSummary> {
-    const baseDir = customStoragePath && customStoragePath.trim()
-      ? customStoragePath.trim()
-      : path.join(os.homedir(), '.claude');
-    const projectsDir = path.join(baseDir, 'projects');
+    const projectsDir = this.resolveProjectsDir(customStoragePath);
 
     const byDay = new Map<string, import('./types').TokenStatsBucket>();
     const byWeek = new Map<string, import('./types').TokenStatsBucket>();
     const byMonth = new Map<string, import('./types').TokenStatsBucket>();
-    const seenIds = new Set<string>();
+    const byModel = new Map<string, import('./types').TokenBreakdownItem>();
+    const byProject = new Map<string, import('./types').TokenBreakdownItem>();
+
+    const mergeBucket = (
+      target: Map<string, import('./types').TokenStatsBucket>,
+      src: import('./types').TokenStatsBucket
+    ) => {
+      let b = target.get(src.period);
+      if (!b) {
+        b = { ...src };
+        target.set(src.period, b);
+      } else {
+        b.requests += src.requests;
+        b.inputTokens += src.inputTokens;
+        b.outputTokens += src.outputTokens;
+        b.cacheReadTokens += src.cacheReadTokens;
+        b.cacheWriteTokens += src.cacheWriteTokens;
+        b.totalTokens += src.totalTokens;
+        b.costUSD += src.costUSD;
+      }
+    };
+
+    const mergeBreakdown = (
+      target: Map<string, import('./types').TokenBreakdownItem>,
+      src: import('./types').TokenBreakdownItem
+    ) => {
+      let item = target.get(src.name);
+      if (!item) {
+        item = { ...src };
+        target.set(src.name, item);
+      } else {
+        item.requests += src.requests;
+        item.totalTokens += src.totalTokens;
+        item.costUSD += src.costUSD;
+      }
+    };
+
+    const addBreakdown = (
+      map: Map<string, import('./types').TokenBreakdownItem>,
+      name: string,
+      totalTokens: number,
+      cost: number
+    ) => {
+      let item = map.get(name);
+      if (!item) {
+        item = { name, requests: 0, totalTokens: 0, costUSD: 0 };
+        map.set(name, item);
+      }
+      item.requests += 1;
+      item.totalTokens += totalTokens;
+      item.costUSD += cost;
+    };
 
     const addBucket = (
       map: Map<string, import('./types').TokenStatsBucket>,
@@ -1031,70 +1107,128 @@ export class SessionScanner {
 
     try {
       const projectFolders = await fs.promises.readdir(projectsDir, { withFileTypes: true });
-      for (const folder of projectFolders) {
-        if (!folder.isDirectory()) continue;
-        const folderPath = path.join(projectsDir, folder.name);
-        let entries: fs.Dirent[];
-        try {
-          entries = await fs.promises.readdir(folderPath, { withFileTypes: true });
-        } catch {
-          continue;
-        }
-        for (const entry of entries) {
-          if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
-          const filePath = path.join(folderPath, entry.name);
-          let content: string;
-          try {
-            content = await fs.promises.readFile(filePath, 'utf-8');
-          } catch {
-            continue;
-          }
-          const lines = content.split('\n');
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line) continue;
-            let d: any;
+      const fileEntries: { filePath: string; projectLabel: string }[] = [];
+      await Promise.all(
+        projectFolders
+          .filter(f => f.isDirectory())
+          .map(async folder => {
+            const folderPath = path.join(projectsDir, folder.name);
+            const projectLabel = this.formatProjectLabel(folder.name);
             try {
-              d = JSON.parse(line);
+              const entries = await fs.promises.readdir(folderPath, { withFileTypes: true });
+              for (const entry of entries) {
+                if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+                  fileEntries.push({ filePath: path.join(folderPath, entry.name), projectLabel });
+                }
+              }
             } catch {
-              continue;
+              // Ignore unreadable folder
             }
-            const msg = d?.message;
-            if (!msg || typeof msg !== 'object' || !msg.usage) continue;
-            const msgId = msg.id || d.uuid;
-            if (msgId) {
-              if (seenIds.has(msgId)) continue;
-              seenIds.add(msgId);
+          })
+      );
+
+      const activePaths = new Set(fileEntries.map(e => e.filePath));
+      for (const cachedPath of this.tokenStatsFileCache.keys()) {
+        if (!activePaths.has(cachedPath)) {
+          this.tokenStatsFileCache.delete(cachedPath);
+        }
+      }
+
+      const BATCH_SIZE = 20;
+      for (let i = 0; i < fileEntries.length; i += BATCH_SIZE) {
+        const batch = fileEntries.slice(i, i + BATCH_SIZE);
+        const results = await Promise.all(
+          batch.map(async ({ filePath, projectLabel }) => {
+            try {
+              const stat = await fs.promises.stat(filePath);
+              const cached = this.tokenStatsFileCache.get(filePath);
+              if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+                return cached;
+              }
+
+              const content = await fs.promises.readFile(filePath, 'utf-8');
+              const fDay = new Map<string, import('./types').TokenStatsBucket>();
+              const fWeek = new Map<string, import('./types').TokenStatsBucket>();
+              const fMonth = new Map<string, import('./types').TokenStatsBucket>();
+              const fModels = new Map<string, import('./types').TokenBreakdownItem>();
+              const fProjects = new Map<string, import('./types').TokenBreakdownItem>();
+              const seenIds = new Set<string>();
+
+              const lines = content.split('\n');
+              for (const rawLine of lines) {
+                if (!rawLine.includes('"usage"')) continue;
+                const line = rawLine.trim();
+                if (!line) continue;
+                let d: any;
+                try {
+                  d = JSON.parse(line);
+                } catch {
+                  continue;
+                }
+                const msg = d?.message;
+                if (!msg || typeof msg !== 'object' || !msg.usage) continue;
+                const msgId = msg.id || d.uuid;
+                if (msgId) {
+                  if (seenIds.has(msgId)) continue;
+                  seenIds.add(msgId);
+                }
+                if (!d.timestamp) continue;
+                const dt = new Date(d.timestamp);
+                if (isNaN(dt.getTime())) continue;
+
+                const u = msg.usage;
+                const inp = Number(u.input_tokens) || 0;
+                const out = Number(u.output_tokens) || 0;
+                const cr = Number(u.cache_read_input_tokens) || 0;
+                const cc = u.cache_creation || {};
+                const cw5 = cc.ephemeral_5m_input_tokens !== undefined
+                  ? (Number(cc.ephemeral_5m_input_tokens) || 0)
+                  : (Number(u.cache_creation_input_tokens) || 0);
+                const cw1 = Number(cc.ephemeral_1h_input_tokens) || 0;
+                const cw = Number(u.cache_creation_input_tokens) || (cw5 + cw1);
+
+                const [pIn, pOut, pCr, pCw5, pCw1] = this.getModelPricing(msg.model || '');
+                const cost = (inp * pIn + out * pOut + cr * pCr + cw5 * pCw5 + cw1 * pCw1) / 1_000_000;
+                const total = inp + out + cr + cw;
+
+                const y = dt.getFullYear();
+                const m = String(dt.getMonth() + 1).padStart(2, '0');
+                const day = String(dt.getDate()).padStart(2, '0');
+                const dayKey = `${y}-${m}-${day}`;
+                const weekKey = this.getIsoWeekKey(dt);
+                const monthKey = `${y}-${m}`;
+
+                addBucket(fDay, dayKey, inp, out, cr, cw, cost);
+                addBucket(fWeek, weekKey, inp, out, cr, cw, cost);
+                addBucket(fMonth, monthKey, inp, out, cr, cw, cost);
+                addBreakdown(fModels, this.formatModelLabel(msg.model || ''), total, cost);
+                addBreakdown(fProjects, projectLabel, total, cost);
+              }
+
+              const entry = {
+                mtimeMs: stat.mtimeMs,
+                size: stat.size,
+                day: fDay,
+                week: fWeek,
+                month: fMonth,
+                models: fModels,
+                projects: fProjects
+              };
+              this.tokenStatsFileCache.set(filePath, entry);
+              return entry;
+            } catch {
+              return null;
             }
-            if (!d.timestamp) continue;
-            const dt = new Date(d.timestamp);
-            if (isNaN(dt.getTime())) continue;
+          })
+        );
 
-            const u = msg.usage;
-            const inp = Number(u.input_tokens) || 0;
-            const out = Number(u.output_tokens) || 0;
-            const cr = Number(u.cache_read_input_tokens) || 0;
-            const cc = u.cache_creation || {};
-            const cw5 = cc.ephemeral_5m_input_tokens !== undefined
-              ? (Number(cc.ephemeral_5m_input_tokens) || 0)
-              : (Number(u.cache_creation_input_tokens) || 0);
-            const cw1 = Number(cc.ephemeral_1h_input_tokens) || 0;
-            const cw = Number(u.cache_creation_input_tokens) || (cw5 + cw1);
-
-            const [pIn, pOut, pCr, pCw5, pCw1] = this.getModelPricing(msg.model || '');
-            const cost = (inp * pIn + out * pOut + cr * pCr + cw5 * pCw5 + cw1 * pCw1) / 1_000_000;
-
-            const y = dt.getFullYear();
-            const m = String(dt.getMonth() + 1).padStart(2, '0');
-            const day = String(dt.getDate()).padStart(2, '0');
-            const dayKey = `${y}-${m}-${day}`;
-            const weekKey = this.getIsoWeekKey(dt);
-            const monthKey = `${y}-${m}`;
-
-            addBucket(byDay, dayKey, inp, out, cr, cw, cost);
-            addBucket(byWeek, weekKey, inp, out, cr, cw, cost);
-            addBucket(byMonth, monthKey, inp, out, cr, cw, cost);
-          }
+        for (const res of results) {
+          if (!res) continue;
+          for (const b of res.day.values()) mergeBucket(byDay, b);
+          for (const b of res.week.values()) mergeBucket(byWeek, b);
+          for (const b of res.month.values()) mergeBucket(byMonth, b);
+          for (const item of res.models.values()) mergeBreakdown(byModel, item);
+          for (const item of res.projects.values()) mergeBreakdown(byProject, item);
         }
       }
     } catch {
@@ -1103,11 +1237,15 @@ export class SessionScanner {
 
     const sortDesc = (map: Map<string, import('./types').TokenStatsBucket>) =>
       Array.from(map.values()).sort((a, b) => b.period.localeCompare(a.period));
+    const sortByCost = (map: Map<string, import('./types').TokenBreakdownItem>) =>
+      Array.from(map.values()).sort((a, b) => b.costUSD - a.costUSD);
 
     return {
       day: sortDesc(byDay),
       week: sortDesc(byWeek),
-      month: sortDesc(byMonth)
+      month: sortDesc(byMonth),
+      models: sortByCost(byModel),
+      projects: sortByCost(byProject)
     };
   }
 }

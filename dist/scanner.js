@@ -966,15 +966,69 @@ class SessionScanner {
         const weekNo = Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
         return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
     }
+    static tokenStatsFileCache = new Map();
+    static resolveProjectsDir(customStoragePath) {
+        const raw = (customStoragePath || '').trim();
+        if (!raw)
+            return path.join(os.homedir(), '.claude', 'projects');
+        const expanded = raw.startsWith('~') ? path.join(os.homedir(), raw.slice(1)) : raw;
+        const normalized = path.resolve(expanded);
+        return path.basename(normalized) === 'projects' ? normalized : path.join(normalized, 'projects');
+    }
+    static formatProjectLabel(folderName) {
+        const parts = folderName.split('-').filter(Boolean);
+        return parts.length > 0 ? parts[parts.length - 1] : folderName;
+    }
+    static formatModelLabel(model) {
+        if (!model)
+            return 'unknown';
+        return model.replace(/^claude-/, '');
+    }
     static async scanTokenStats(customStoragePath) {
-        const baseDir = customStoragePath && customStoragePath.trim()
-            ? customStoragePath.trim()
-            : path.join(os.homedir(), '.claude');
-        const projectsDir = path.join(baseDir, 'projects');
+        const projectsDir = this.resolveProjectsDir(customStoragePath);
         const byDay = new Map();
         const byWeek = new Map();
         const byMonth = new Map();
-        const seenIds = new Set();
+        const byModel = new Map();
+        const byProject = new Map();
+        const mergeBucket = (target, src) => {
+            let b = target.get(src.period);
+            if (!b) {
+                b = { ...src };
+                target.set(src.period, b);
+            }
+            else {
+                b.requests += src.requests;
+                b.inputTokens += src.inputTokens;
+                b.outputTokens += src.outputTokens;
+                b.cacheReadTokens += src.cacheReadTokens;
+                b.cacheWriteTokens += src.cacheWriteTokens;
+                b.totalTokens += src.totalTokens;
+                b.costUSD += src.costUSD;
+            }
+        };
+        const mergeBreakdown = (target, src) => {
+            let item = target.get(src.name);
+            if (!item) {
+                item = { ...src };
+                target.set(src.name, item);
+            }
+            else {
+                item.requests += src.requests;
+                item.totalTokens += src.totalTokens;
+                item.costUSD += src.costUSD;
+            }
+        };
+        const addBreakdown = (map, name, totalTokens, cost) => {
+            let item = map.get(name);
+            if (!item) {
+                item = { name, requests: 0, totalTokens: 0, costUSD: 0 };
+                map.set(name, item);
+            }
+            item.requests += 1;
+            item.totalTokens += totalTokens;
+            item.costUSD += cost;
+        };
         const addBucket = (map, period, inp, out, cr, cw, cost) => {
             let b = map.get(period);
             if (!b) {
@@ -1000,76 +1054,129 @@ class SessionScanner {
         };
         try {
             const projectFolders = await fs.promises.readdir(projectsDir, { withFileTypes: true });
-            for (const folder of projectFolders) {
-                if (!folder.isDirectory())
-                    continue;
+            const fileEntries = [];
+            await Promise.all(projectFolders
+                .filter(f => f.isDirectory())
+                .map(async (folder) => {
                 const folderPath = path.join(projectsDir, folder.name);
-                let entries;
+                const projectLabel = this.formatProjectLabel(folder.name);
                 try {
-                    entries = await fs.promises.readdir(folderPath, { withFileTypes: true });
+                    const entries = await fs.promises.readdir(folderPath, { withFileTypes: true });
+                    for (const entry of entries) {
+                        if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+                            fileEntries.push({ filePath: path.join(folderPath, entry.name), projectLabel });
+                        }
+                    }
                 }
                 catch {
-                    continue;
+                    // Ignore unreadable folder
                 }
-                for (const entry of entries) {
-                    if (!entry.isFile() || !entry.name.endsWith('.jsonl'))
-                        continue;
-                    const filePath = path.join(folderPath, entry.name);
-                    let content;
+            }));
+            const activePaths = new Set(fileEntries.map(e => e.filePath));
+            for (const cachedPath of this.tokenStatsFileCache.keys()) {
+                if (!activePaths.has(cachedPath)) {
+                    this.tokenStatsFileCache.delete(cachedPath);
+                }
+            }
+            const BATCH_SIZE = 20;
+            for (let i = 0; i < fileEntries.length; i += BATCH_SIZE) {
+                const batch = fileEntries.slice(i, i + BATCH_SIZE);
+                const results = await Promise.all(batch.map(async ({ filePath, projectLabel }) => {
                     try {
-                        content = await fs.promises.readFile(filePath, 'utf-8');
+                        const stat = await fs.promises.stat(filePath);
+                        const cached = this.tokenStatsFileCache.get(filePath);
+                        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+                            return cached;
+                        }
+                        const content = await fs.promises.readFile(filePath, 'utf-8');
+                        const fDay = new Map();
+                        const fWeek = new Map();
+                        const fMonth = new Map();
+                        const fModels = new Map();
+                        const fProjects = new Map();
+                        const seenIds = new Set();
+                        const lines = content.split('\n');
+                        for (const rawLine of lines) {
+                            if (!rawLine.includes('"usage"'))
+                                continue;
+                            const line = rawLine.trim();
+                            if (!line)
+                                continue;
+                            let d;
+                            try {
+                                d = JSON.parse(line);
+                            }
+                            catch {
+                                continue;
+                            }
+                            const msg = d?.message;
+                            if (!msg || typeof msg !== 'object' || !msg.usage)
+                                continue;
+                            const msgId = msg.id || d.uuid;
+                            if (msgId) {
+                                if (seenIds.has(msgId))
+                                    continue;
+                                seenIds.add(msgId);
+                            }
+                            if (!d.timestamp)
+                                continue;
+                            const dt = new Date(d.timestamp);
+                            if (isNaN(dt.getTime()))
+                                continue;
+                            const u = msg.usage;
+                            const inp = Number(u.input_tokens) || 0;
+                            const out = Number(u.output_tokens) || 0;
+                            const cr = Number(u.cache_read_input_tokens) || 0;
+                            const cc = u.cache_creation || {};
+                            const cw5 = cc.ephemeral_5m_input_tokens !== undefined
+                                ? (Number(cc.ephemeral_5m_input_tokens) || 0)
+                                : (Number(u.cache_creation_input_tokens) || 0);
+                            const cw1 = Number(cc.ephemeral_1h_input_tokens) || 0;
+                            const cw = Number(u.cache_creation_input_tokens) || (cw5 + cw1);
+                            const [pIn, pOut, pCr, pCw5, pCw1] = this.getModelPricing(msg.model || '');
+                            const cost = (inp * pIn + out * pOut + cr * pCr + cw5 * pCw5 + cw1 * pCw1) / 1_000_000;
+                            const total = inp + out + cr + cw;
+                            const y = dt.getFullYear();
+                            const m = String(dt.getMonth() + 1).padStart(2, '0');
+                            const day = String(dt.getDate()).padStart(2, '0');
+                            const dayKey = `${y}-${m}-${day}`;
+                            const weekKey = this.getIsoWeekKey(dt);
+                            const monthKey = `${y}-${m}`;
+                            addBucket(fDay, dayKey, inp, out, cr, cw, cost);
+                            addBucket(fWeek, weekKey, inp, out, cr, cw, cost);
+                            addBucket(fMonth, monthKey, inp, out, cr, cw, cost);
+                            addBreakdown(fModels, this.formatModelLabel(msg.model || ''), total, cost);
+                            addBreakdown(fProjects, projectLabel, total, cost);
+                        }
+                        const entry = {
+                            mtimeMs: stat.mtimeMs,
+                            size: stat.size,
+                            day: fDay,
+                            week: fWeek,
+                            month: fMonth,
+                            models: fModels,
+                            projects: fProjects
+                        };
+                        this.tokenStatsFileCache.set(filePath, entry);
+                        return entry;
                     }
                     catch {
+                        return null;
+                    }
+                }));
+                for (const res of results) {
+                    if (!res)
                         continue;
-                    }
-                    const lines = content.split('\n');
-                    for (const rawLine of lines) {
-                        const line = rawLine.trim();
-                        if (!line)
-                            continue;
-                        let d;
-                        try {
-                            d = JSON.parse(line);
-                        }
-                        catch {
-                            continue;
-                        }
-                        const msg = d?.message;
-                        if (!msg || typeof msg !== 'object' || !msg.usage)
-                            continue;
-                        const msgId = msg.id || d.uuid;
-                        if (msgId) {
-                            if (seenIds.has(msgId))
-                                continue;
-                            seenIds.add(msgId);
-                        }
-                        if (!d.timestamp)
-                            continue;
-                        const dt = new Date(d.timestamp);
-                        if (isNaN(dt.getTime()))
-                            continue;
-                        const u = msg.usage;
-                        const inp = Number(u.input_tokens) || 0;
-                        const out = Number(u.output_tokens) || 0;
-                        const cr = Number(u.cache_read_input_tokens) || 0;
-                        const cc = u.cache_creation || {};
-                        const cw5 = cc.ephemeral_5m_input_tokens !== undefined
-                            ? (Number(cc.ephemeral_5m_input_tokens) || 0)
-                            : (Number(u.cache_creation_input_tokens) || 0);
-                        const cw1 = Number(cc.ephemeral_1h_input_tokens) || 0;
-                        const cw = Number(u.cache_creation_input_tokens) || (cw5 + cw1);
-                        const [pIn, pOut, pCr, pCw5, pCw1] = this.getModelPricing(msg.model || '');
-                        const cost = (inp * pIn + out * pOut + cr * pCr + cw5 * pCw5 + cw1 * pCw1) / 1_000_000;
-                        const y = dt.getFullYear();
-                        const m = String(dt.getMonth() + 1).padStart(2, '0');
-                        const day = String(dt.getDate()).padStart(2, '0');
-                        const dayKey = `${y}-${m}-${day}`;
-                        const weekKey = this.getIsoWeekKey(dt);
-                        const monthKey = `${y}-${m}`;
-                        addBucket(byDay, dayKey, inp, out, cr, cw, cost);
-                        addBucket(byWeek, weekKey, inp, out, cr, cw, cost);
-                        addBucket(byMonth, monthKey, inp, out, cr, cw, cost);
-                    }
+                    for (const b of res.day.values())
+                        mergeBucket(byDay, b);
+                    for (const b of res.week.values())
+                        mergeBucket(byWeek, b);
+                    for (const b of res.month.values())
+                        mergeBucket(byMonth, b);
+                    for (const item of res.models.values())
+                        mergeBreakdown(byModel, item);
+                    for (const item of res.projects.values())
+                        mergeBreakdown(byProject, item);
                 }
             }
         }
@@ -1077,10 +1184,13 @@ class SessionScanner {
             // Ignore if storage directory does not exist
         }
         const sortDesc = (map) => Array.from(map.values()).sort((a, b) => b.period.localeCompare(a.period));
+        const sortByCost = (map) => Array.from(map.values()).sort((a, b) => b.costUSD - a.costUSD);
         return {
             day: sortDesc(byDay),
             week: sortDesc(byWeek),
-            month: sortDesc(byMonth)
+            month: sortDesc(byMonth),
+            models: sortByCost(byModel),
+            projects: sortByCost(byProject)
         };
     }
 }

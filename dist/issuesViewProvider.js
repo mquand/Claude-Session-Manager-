@@ -626,8 +626,6 @@ class IssuesViewProvider {
             else {
                 view.badge = undefined;
             }
-            const customStoragePath = vscode.workspace.getConfiguration('claudeSessionManager').get('storagePath');
-            const tokenStats = await scanner_1.SessionScanner.scanTokenStats(customStoragePath);
             view.webview.postMessage({
                 type: 'updateSessions',
                 sessions: groupedSessions,
@@ -635,9 +633,22 @@ class IssuesViewProvider {
                 currentWorkspace,
                 lang,
                 worktreeFilter: this._currentWorktreeFilter,
-                hasWorktrees: this.checkHasWorktrees(),
-                tokenStats
+                hasWorktrees: this.checkHasWorktrees()
             });
+            const cfg = vscode.workspace.getConfiguration('claudeSessionManager');
+            const customStoragePath = cfg.get('storagePath');
+            const dailyBudgetUSD = cfg.get('dailyBudgetUSD') || 0;
+            const monthlyBudgetUSD = cfg.get('monthlyBudgetUSD') || 0;
+            scanner_1.SessionScanner.scanTokenStats(customStoragePath).then(tokenStats => {
+                if (this._views.has(view)) {
+                    view.webview.postMessage({
+                        type: 'updateTokenStats',
+                        tokenStats,
+                        dailyBudgetUSD,
+                        monthlyBudgetUSD
+                    });
+                }
+            }).catch(() => { });
         }
         const todayCount = groupedSessions.filter(s => s.updatedAt >= startOfToday.getTime()).length;
         const activeTotalCount = needAcceptCount + runningCount + failedCount + needReviewCount;
@@ -1657,10 +1668,10 @@ class IssuesViewProvider {
     .stats-table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 11px;
+      font-size: 10.5px;
     }
     .stats-table th, .stats-table td {
-      padding: 6px 8px;
+      padding: 5px 4px;
       text-align: right;
       border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.15));
       white-space: nowrap;
@@ -1715,6 +1726,70 @@ class IssuesViewProvider {
       font-size: 9px;
       color: var(--vscode-descriptionForeground);
       white-space: nowrap;
+    }
+    .stats-budget-box {
+      background: var(--token-badge-bg);
+      border: 1px solid var(--token-badge-border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      margin-bottom: 10px;
+      font-size: 11px;
+    }
+    .stats-budget-row {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 4px;
+    }
+    .stats-budget-bar {
+      height: 5px;
+      border-radius: 3px;
+      background: rgba(128,128,128,0.2);
+      overflow: hidden;
+    }
+    .stats-budget-fill {
+      height: 100%;
+      background: #4ade80;
+    }
+    .stats-budget-fill.warn { background: #f59e0b; }
+    .stats-budget-fill.over { background: #ef4444; }
+    .stats-breakdown {
+      margin-top: 10px;
+      background: var(--token-badge-bg);
+      border: 1px solid var(--token-badge-border);
+      border-radius: 6px;
+      padding: 8px;
+    }
+    .stats-breakdown-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--vscode-descriptionForeground);
+      margin-bottom: 6px;
+    }
+    .stats-breakdown-item {
+      margin-bottom: 6px;
+      font-size: 11px;
+    }
+    .stats-breakdown-item:last-child { margin-bottom: 0; }
+    .stats-breakdown-head {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 2px;
+    }
+    .stats-breakdown-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 65%;
+    }
+    .stats-breakdown-bar {
+      height: 4px;
+      border-radius: 2px;
+      background: rgba(128,128,128,0.2);
+      overflow: hidden;
+    }
+    .stats-breakdown-fill {
+      height: 100%;
+      background: var(--token-badge-num);
     }
 
     .sub-sessions-toggle {
@@ -2024,8 +2099,10 @@ class IssuesViewProvider {
     let reviewedIds = new Set(Array.isArray(savedState.reviewedIds) ? savedState.reviewedIds : []);
     let expandedGroupIds = new Set(Array.isArray(savedState.expandedGroupIds) ? savedState.expandedGroupIds : []);
     let currentFilter = (savedState.currentFilter === 'all' || savedState.currentFilter === 'stats') ? savedState.currentFilter : 'today';
-    let tokenStats = savedState.tokenStats || { day: [], week: [], month: [] };
+    let tokenStats = savedState.tokenStats || { day: [], week: [], month: [], models: [], projects: [] };
     let statsPeriod = savedState.statsPeriod || 'day';
+    let dailyBudgetUSD = savedState.dailyBudgetUSD || 0;
+    let monthlyBudgetUSD = savedState.monthlyBudgetUSD || 0;
     let currentWorkspace = savedState.currentWorkspace || null;
     let currentWorktree = savedState.currentWorktree || null;
     let hasWorkspaceWorktrees = savedState.hasWorkspaceWorktrees || false;
@@ -2449,8 +2526,7 @@ class IssuesViewProvider {
           <td>\${fmtNum(r.requests)}</td>
           <td title="\${fmtNum(r.inputTokens)}">\${fmtCompact(r.inputTokens)}</td>
           <td title="\${fmtNum(r.outputTokens)}">\${fmtCompact(r.outputTokens)}</td>
-          <td title="\${fmtNum(r.cacheReadTokens)}">\${fmtCompact(r.cacheReadTokens)}</td>
-          <td title="\${fmtNum(r.cacheWriteTokens)}">\${fmtCompact(r.cacheWriteTokens)}</td>
+          <td title="Read: \${fmtNum(r.cacheReadTokens)} / Write: \${fmtNum(r.cacheWriteTokens)}">\${fmtCompact((r.cacheReadTokens || 0) + (r.cacheWriteTokens || 0))}</td>
           <td title="\${fmtNum(r.totalTokens)}">\${fmtCompact(r.totalTokens)}</td>
           <td class="cost">$\${Number(r.costUSD || 0).toFixed(2)}</td>
         </tr>
@@ -2473,12 +2549,62 @@ class IssuesViewProvider {
         </div>
       \` : '';
 
+      const now = new Date();
+      const todayKey = \`\${now.getFullYear()}-\${String(now.getMonth() + 1).padStart(2, '0')}-\${String(now.getDate()).padStart(2, '0')}\`;
+      const monthKey = todayKey.slice(0, 7);
+      const todayCost = ((tokenStats.day || []).find(r => r.period === todayKey)?.costUSD) || 0;
+      const monthCost = ((tokenStats.month || []).find(r => r.period === monthKey)?.costUSD) || 0;
+
+      const renderBudget = (label, spent, limit) => {
+        if (!limit || limit <= 0) return '';
+        const pct = Math.min(100, Math.round((spent / limit) * 100));
+        const cls = spent >= limit ? 'over' : (spent >= limit * 0.8 ? 'warn' : '');
+        return \`
+          <div class="stats-budget-box">
+            <div class="stats-budget-row">
+              <span>\${label}</span>
+              <span><strong>$\${spent.toFixed(2)}</strong> / $\${Number(limit).toFixed(2)} (\${Math.round((spent / limit) * 100)}%)</span>
+            </div>
+            <div class="stats-budget-bar"><div class="stats-budget-fill \${cls}" style="width:\${pct}%"></div></div>
+          </div>
+        \`;
+      };
+
+      const renderBreakdown = (title, items) => {
+        const list = (items || []).slice(0, 5);
+        if (!list.length) return '';
+        const totalB = items.reduce((s, x) => s + (x.costUSD || 0), 0) || 1;
+        return \`
+          <div class="stats-breakdown">
+            <div class="stats-breakdown-title">\${title}</div>
+            \${list.map(x => {
+              const pct = Math.max(2, Math.round(((x.costUSD || 0) / totalB) * 100));
+              return \`
+                <div class="stats-breakdown-item">
+                  <div class="stats-breakdown-head">
+                    <span class="stats-breakdown-name" title="\${x.name}">\${x.name}</span>
+                    <span>$\${Number(x.costUSD || 0).toFixed(2)} (\${pct}%)</span>
+                  </div>
+                  <div class="stats-breakdown-bar"><div class="stats-breakdown-fill" style="width:\${pct}%"></div></div>
+                </div>
+              \`;
+            }).join('')}
+          </div>
+        \`;
+      };
+
+      const budgetHtml = renderBudget(isEn ? 'Daily Budget' : 'Ngân sách hôm nay', todayCost, dailyBudgetUSD)
+        + renderBudget(isEn ? 'Monthly Budget' : 'Ngân sách tháng này', monthCost, monthlyBudgetUSD);
+      const modelsHtml = renderBreakdown(isEn ? 'Top Models' : 'Chi phí theo Model', tokenStats.models);
+      const projectsHtml = renderBreakdown(isEn ? 'Top Projects' : 'Chi phí theo Project', tokenStats.projects);
+
       contentContainer.innerHTML = \`
         <div class="stats-subtabs">
           <button class="stats-subtab-btn \${statsPeriod === 'day' ? 'active' : ''}" data-stats-period="day">\${labels.day}</button>
           <button class="stats-subtab-btn \${statsPeriod === 'week' ? 'active' : ''}" data-stats-period="week">\${labels.week}</button>
           <button class="stats-subtab-btn \${statsPeriod === 'month' ? 'active' : ''}" data-stats-period="month">\${labels.month}</button>
         </div>
+        \${budgetHtml}
         <div class="stats-summary-grid">
           <div class="stats-summary-card">
             <div class="stats-summary-label">\${labels.totalCost}</div>
@@ -2502,17 +2628,18 @@ class IssuesViewProvider {
                 <th>Reqs</th>
                 <th>In</th>
                 <th>Out</th>
-                <th>CacheR</th>
-                <th>CacheW</th>
+                <th>Cache</th>
                 <th>Total</th>
                 <th>Cost</th>
               </tr>
             </thead>
             <tbody>
-              \${rowsHtml || \`<tr><td colspan="8" style="text-align:center;color:var(--vscode-descriptionForeground);">\${labels.empty}</td></tr>\`}
+              \${rowsHtml || \`<tr><td colspan="7" style="text-align:center;color:var(--vscode-descriptionForeground);">\${labels.empty}</td></tr>\`}
             </tbody>
           </table>
         </div>
+        \${modelsHtml}
+        \${projectsHtml}
       \`;
 
       contentContainer.querySelectorAll('.stats-subtab-btn').forEach(btn => {
@@ -2527,6 +2654,7 @@ class IssuesViewProvider {
     function renderSessions() {
       try {
         updateLanguageUI();
+        filterBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-filter') === currentFilter));
         if (currentFilter === 'stats') {
           renderTokenStats();
           return;
@@ -2972,7 +3100,13 @@ class IssuesViewProvider {
         renderSessions();
         return;
       }
-      if (message.type === 'updateSessions') {
+      if (message.type === 'updateTokenStats') {
+        if (message.tokenStats) tokenStats = message.tokenStats;
+        if (message.dailyBudgetUSD !== undefined) dailyBudgetUSD = message.dailyBudgetUSD;
+        if (message.monthlyBudgetUSD !== undefined) monthlyBudgetUSD = message.monthlyBudgetUSD;
+        saveState();
+        if (currentFilter === 'stats') renderTokenStats();
+      } else if (message.type === 'updateSessions') {
         allSessions = Array.isArray(message.sessions) ? message.sessions : [];
         if (Array.isArray(message.reviewedIds)) {
           message.reviewedIds.forEach(id => reviewedIds.add(id));

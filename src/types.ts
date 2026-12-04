@@ -49,8 +49,17 @@ export interface TokenStatsBucket {
   costUSD: number;
 }
 
+export interface TokenBreakdownItem {
+  name: string;
+  requests: number;
+  totalTokens: number;
+  costUSD: number;
+}
+
 export interface TokenStatsSummary {
   day: TokenStatsBucket[];
   week: TokenStatsBucket[];
   month: TokenStatsBucket[];
+  models: TokenBreakdownItem[];
+  projects: TokenBreakdownItem[];
 }
