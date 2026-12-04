@@ -1722,6 +1722,27 @@ class IssuesViewProvider {
     .stats-bar:hover {
       opacity: 0.8;
     }
+    .stats-color-bar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      margin-bottom: 6px;
+      font-size: 10px;
+      color: var(--vscode-descriptionForeground);
+    }
+    .stats-color-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 1.5px solid transparent;
+      cursor: pointer;
+      padding: 0;
+    }
+    .stats-color-dot.active {
+      border-color: var(--vscode-foreground, #fff);
+      transform: scale(1.15);
+    }
     .stats-bar-label {
       font-size: 9px;
       color: var(--vscode-descriptionForeground);
@@ -2103,6 +2124,14 @@ class IssuesViewProvider {
     let currentFilter = (savedState.currentFilter === 'all' || savedState.currentFilter === 'stats') ? savedState.currentFilter : 'today';
     let tokenStats = savedState.tokenStats || { day: [], week: [], month: [], models: [], projects: [] };
     let statsPeriod = savedState.statsPeriod || 'day';
+    let statsChartColor = savedState.statsChartColor || 'emerald';
+    const CHART_THEMES = {
+      emerald: 'linear-gradient(180deg, #4ade80, #0284c7)',
+      ocean: 'linear-gradient(180deg, #38bdf8, #6366f1)',
+      sunset: 'linear-gradient(180deg, #f97316, #facc15)',
+      violet: 'linear-gradient(180deg, #a855f7, #ec4899)',
+      mono: 'linear-gradient(180deg, #cbd5e1, #64748b)'
+    };
     let dailyBudgetUSD = savedState.dailyBudgetUSD || 0;
     let monthlyBudgetUSD = savedState.monthlyBudgetUSD || 0;
     let currentWorkspace = savedState.currentWorkspace || null;
@@ -2198,7 +2227,8 @@ class IssuesViewProvider {
           lang: currentLang,
           sectionState,
           hasWorkspaceWorktrees,
-          statsPeriod
+          statsPeriod,
+          statsChartColor
         });
       }, 150);
     }
@@ -2541,14 +2571,22 @@ class IssuesViewProvider {
 
       const chartRows = rows.slice(0, 14).reverse();
       const maxCost = Math.max(...chartRows.map(r => r.costUSD || 0), 0.01);
+      const barBg = CHART_THEMES[statsChartColor] || CHART_THEMES.emerald;
+      const colorSwatches = Object.entries(CHART_THEMES).map(([k, bg]) =>
+        \`<button class="stats-color-dot \${statsChartColor === k ? 'active' : ''}" data-chart-color="\${k}" style="background:\${bg}" title="\${k}"></button>\`
+      ).join('');
       const chartHtml = chartRows.length ? \`
+        <div class="stats-color-bar">
+          <span>\${isEn ? 'Color:' : 'Màu:'}</span>
+          \${colorSwatches}
+        </div>
         <div class="stats-chart">
           \${chartRows.map(r => {
             const pct = Math.max(4, Math.round(((r.costUSD || 0) / maxCost) * 100));
             const shortLabel = statsPeriod === 'day' ? r.period.slice(8) : r.period;
             return \`
               <div class="stats-bar-col" title="\${r.period} | $\${Number(r.costUSD || 0).toFixed(2)} | \${fmtCompact(r.totalTokens)} tokens">
-                <div class="stats-bar" style="height: \${pct}%"></div>
+                <div class="stats-bar" style="height: \${pct}%; background: \${barBg};"></div>
                 <div class="stats-bar-label">\${shortLabel}</div>
               </div>
             \`;
@@ -2653,6 +2691,13 @@ class IssuesViewProvider {
       targetEl.querySelectorAll('.stats-subtab-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           statsPeriod = btn.getAttribute('data-stats-period');
+          saveState();
+          renderTokenStats();
+        });
+      });
+      targetEl.querySelectorAll('.stats-color-dot').forEach(btn => {
+        btn.addEventListener('click', () => {
+          statsChartColor = btn.getAttribute('data-chart-color');
           saveState();
           renderTokenStats();
         });
