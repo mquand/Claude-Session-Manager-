@@ -2633,11 +2633,24 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
         </div>
       \` : '';
 
+      const getIsoWeekKey = (date) => {
+        const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+        const dayNum = d.getUTCDay() || 7;
+        d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+        const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+        const weekNo = Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+        return \`\${d.getUTCFullYear()}-W\${String(weekNo).padStart(2, '0')}\`;
+      };
       const now = new Date();
       const todayKey = \`\${now.getFullYear()}-\${String(now.getMonth() + 1).padStart(2, '0')}-\${String(now.getDate()).padStart(2, '0')}\`;
+      const weekKey = getIsoWeekKey(now);
       const monthKey = todayKey.slice(0, 7);
-      const todayCost = ((tokenStats.day || []).find(r => r.period === todayKey)?.costUSD) || 0;
-      const monthCost = ((tokenStats.month || []).find(r => r.period === monthKey)?.costUSD) || 0;
+      const todayRow = (tokenStats.day || []).find(r => r.period === todayKey) || { costUSD: 0, totalTokens: 0 };
+      const weekRow = (tokenStats.week || []).find(r => r.period === weekKey) || { costUSD: 0, totalTokens: 0 };
+      const monthRow = (tokenStats.month || []).find(r => r.period === monthKey) || { costUSD: 0, totalTokens: 0 };
+      const todayCost = todayRow.costUSD || 0;
+      const weekCost = weekRow.costUSD || 0;
+      const monthCost = monthRow.costUSD || 0;
 
       const renderBudget = (label, spent, limit) => {
         if (!limit || limit <= 0) return '';
@@ -2691,17 +2704,17 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
         </div>
         \${budgetHtml}
         <div class="stats-summary-grid">
-          <div class="stats-summary-card">
-            <div class="stats-summary-label">\${labels.totalCost}</div>
-            <div class="stats-summary-val cost">$\${totCost.toFixed(2)}</div>
+          <div class="stats-summary-card" title="\${fmtCompact(todayRow.totalTokens)} tokens">
+            <div class="stats-summary-label">\${isEn ? 'Today' : 'Hôm nay'}</div>
+            <div class="stats-summary-val cost">$\${todayCost.toFixed(2)}</div>
           </div>
-          <div class="stats-summary-card">
-            <div class="stats-summary-label">\${labels.totalTokens}</div>
-            <div class="stats-summary-val">\${fmtCompact(totTok)}</div>
+          <div class="stats-summary-card" title="\${fmtCompact(weekRow.totalTokens)} tokens">
+            <div class="stats-summary-label">\${isEn ? 'This Week' : 'Tuần này'}</div>
+            <div class="stats-summary-val cost">$\${weekCost.toFixed(2)}</div>
           </div>
-          <div class="stats-summary-card">
-            <div class="stats-summary-label">\${labels.requests}</div>
-            <div class="stats-summary-val">\${fmtNum(totReq)}</div>
+          <div class="stats-summary-card" title="\${fmtCompact(monthRow.totalTokens)} tokens">
+            <div class="stats-summary-label">\${isEn ? 'This Month' : 'Tháng này'}</div>
+            <div class="stats-summary-val cost">$\${monthCost.toFixed(2)}</div>
           </div>
         </div>
         \${chartHtml}
