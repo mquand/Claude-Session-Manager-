@@ -1190,6 +1190,7 @@ export class SessionScanner {
                 const [pIn, pOut, pCr, pCw5, pCw1] = this.getModelPricing(msg.model || '');
                 const cost = (inp * pIn + out * pOut + cr * pCr + cw5 * pCw5 + cw1 * pCw1) / 1_000_000;
                 const total = inp + out + cr + cw;
+                if (total === 0 && cost === 0) continue;
 
                 const y = dt.getFullYear();
                 const m = String(dt.getMonth() + 1).padStart(2, '0');
@@ -1201,7 +1202,10 @@ export class SessionScanner {
                 addBucket(fDay, dayKey, inp, out, cr, cw, cost);
                 addBucket(fWeek, weekKey, inp, out, cr, cw, cost);
                 addBucket(fMonth, monthKey, inp, out, cr, cw, cost);
-                addBreakdown(fModels, this.formatModelLabel(msg.model || ''), total, cost);
+                const modelLabel = this.formatModelLabel(msg.model || '');
+                if (modelLabel && modelLabel !== 'unknown' && !modelLabel.includes('synthetic')) {
+                  addBreakdown(fModels, modelLabel, total, cost);
+                }
                 addBreakdown(fProjects, projectLabel, total, cost);
               }
 

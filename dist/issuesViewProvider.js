@@ -2070,6 +2070,7 @@ class IssuesViewProvider {
   <div id="contentContainer">
     <div style="text-align: center; color: #64748b; padding: 20px;">Đang tải danh sách sessions...</div>
   </div>
+  <div id="statsContainer" style="display: none;"></div>
 
   <script>
     const vscode = acquireVsCodeApi();
@@ -2077,6 +2078,7 @@ class IssuesViewProvider {
     // 1. Khai báo DOM Elements ở đầu script
     const searchInput = document.getElementById('searchInput');
     const contentContainer = document.getElementById('contentContainer');
+    const statsContainer = document.getElementById('statsContainer');
     const refreshBtn = document.getElementById('refreshBtn');
     const settingsBtn = document.getElementById('settingsBtn');
     const filterBtns = document.querySelectorAll('.filter-btn');
@@ -2181,19 +2183,24 @@ class IssuesViewProvider {
       return dict[key] || key;
     }
 
+    let saveStateTimer = null;
     function saveState() {
-      vscode.setState({
-        sessions: allSessions,
-        reviewedIds: Array.from(reviewedIds),
-        expandedGroupIds: Array.from(expandedGroupIds),
-        currentFilter,
-        currentWorkspace,
-        currentWorktree,
-        wsMode,
-        lang: currentLang,
-        sectionState,
-        hasWorkspaceWorktrees
-      });
+      if (saveStateTimer) clearTimeout(saveStateTimer);
+      saveStateTimer = setTimeout(() => {
+        vscode.setState({
+          sessions: allSessions,
+          reviewedIds: Array.from(reviewedIds),
+          expandedGroupIds: Array.from(expandedGroupIds),
+          currentFilter,
+          currentWorkspace,
+          currentWorktree,
+          wsMode,
+          lang: currentLang,
+          sectionState,
+          hasWorkspaceWorktrees,
+          statsPeriod
+        });
+      }, 150);
     }
 
     function updateLanguageUI() {
@@ -2538,7 +2545,7 @@ class IssuesViewProvider {
         <div class="stats-chart">
           \${chartRows.map(r => {
             const pct = Math.max(4, Math.round(((r.costUSD || 0) / maxCost) * 100));
-            const shortLabel = statsPeriod === 'day' ? r.period.slice(5) : r.period;
+            const shortLabel = statsPeriod === 'day' ? r.period.slice(8) : r.period;
             return \`
               <div class="stats-bar-col" title="\${r.period} | $\${Number(r.costUSD || 0).toFixed(2)} | \${fmtCompact(r.totalTokens)} tokens">
                 <div class="stats-bar" style="height: \${pct}%"></div>
@@ -2598,7 +2605,8 @@ class IssuesViewProvider {
       const modelsHtml = renderBreakdown(isEn ? 'Top Models' : 'Chi phí theo Model', tokenStats.models);
       const projectsHtml = renderBreakdown(isEn ? 'Top Projects' : 'Chi phí theo Project', tokenStats.projects);
 
-      contentContainer.innerHTML = \`
+      const targetEl = statsContainer || contentContainer;
+      targetEl.innerHTML = \`
         <div class="stats-subtabs">
           <button class="stats-subtab-btn \${statsPeriod === 'day' ? 'active' : ''}" data-stats-period="day">\${labels.day}</button>
           <button class="stats-subtab-btn \${statsPeriod === 'week' ? 'active' : ''}" data-stats-period="week">\${labels.week}</button>
@@ -2642,7 +2650,7 @@ class IssuesViewProvider {
         \${projectsHtml}
       \`;
 
-      contentContainer.querySelectorAll('.stats-subtab-btn').forEach(btn => {
+      targetEl.querySelectorAll('.stats-subtab-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           statsPeriod = btn.getAttribute('data-stats-period');
           saveState();
@@ -2651,14 +2659,19 @@ class IssuesViewProvider {
       });
     }
 
+    let lastRenderedNonStatsFilter = null;
     function renderSessions() {
       try {
         updateLanguageUI();
         filterBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-filter') === currentFilter));
         if (currentFilter === 'stats') {
+          if (contentContainer) contentContainer.style.display = 'none';
+          if (statsContainer) statsContainer.style.display = 'block';
           renderTokenStats();
           return;
         }
+        if (statsContainer) statsContainer.style.display = 'none';
+        if (contentContainer) contentContainer.style.display = 'block';
         const query = (searchInput ? searchInput.value : '').toLowerCase().trim();
         const startOfToday = new Date();
         startOfToday.setHours(0, 0, 0, 0);
