@@ -989,8 +989,22 @@ class SessionScanner {
         const byDay = new Map();
         const byWeek = new Map();
         const byMonth = new Map();
-        const byModel = new Map();
-        const byProject = new Map();
+        const now = new Date();
+        const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const curWeekKey = this.getIsoWeekKey(now);
+        const curMonthKey = todayKey.slice(0, 7);
+        const scopedModels = {
+            today: new Map(),
+            week: new Map(),
+            month: new Map(),
+            all: new Map()
+        };
+        const scopedProjects = {
+            today: new Map(),
+            week: new Map(),
+            month: new Map(),
+            all: new Map()
+        };
         const mergeBucket = (target, src) => {
             let b = target.get(src.period);
             if (!b) {
@@ -1019,11 +1033,16 @@ class SessionScanner {
                 item.costUSD += src.costUSD;
             }
         };
-        const addBreakdown = (map, name, totalTokens, cost) => {
-            let item = map.get(name);
+        const addDayBreakdown = (dayMap, dayKey, name, totalTokens, cost) => {
+            let inner = dayMap.get(dayKey);
+            if (!inner) {
+                inner = new Map();
+                dayMap.set(dayKey, inner);
+            }
+            let item = inner.get(name);
             if (!item) {
                 item = { name, requests: 0, totalTokens: 0, costUSD: 0 };
-                map.set(name, item);
+                inner.set(name, item);
             }
             item.requests += 1;
             item.totalTokens += totalTokens;
@@ -1092,8 +1111,8 @@ class SessionScanner {
                         const fDay = new Map();
                         const fWeek = new Map();
                         const fMonth = new Map();
-                        const fModels = new Map();
-                        const fProjects = new Map();
+                        const fDayModels = new Map();
+                        const fDayProjects = new Map();
                         const seenIds = new Set();
                         const lines = content.split('\n');
                         for (const rawLine of lines) {
@@ -1149,9 +1168,9 @@ class SessionScanner {
                             addBucket(fMonth, monthKey, inp, out, cr, cw, cost);
                             const modelLabel = this.formatModelLabel(msg.model || '');
                             if (modelLabel && modelLabel !== 'unknown' && !modelLabel.includes('synthetic')) {
-                                addBreakdown(fModels, modelLabel, total, cost);
+                                addDayBreakdown(fDayModels, dayKey, modelLabel, total, cost);
                             }
-                            addBreakdown(fProjects, projectLabel, total, cost);
+                            addDayBreakdown(fDayProjects, dayKey, projectLabel, total, cost);
                         }
                         const entry = {
                             mtimeMs: stat.mtimeMs,
@@ -1159,8 +1178,8 @@ class SessionScanner {
                             day: fDay,
                             week: fWeek,
                             month: fMonth,
-                            models: fModels,
-                            projects: fProjects
+                            dayModels: fDayModels,
+                            dayProjects: fDayProjects
                         };
                         this.tokenStatsFileCache.set(filePath, entry);
                         return entry;
@@ -1178,10 +1197,34 @@ class SessionScanner {
                         mergeBucket(byWeek, b);
                     for (const b of res.month.values())
                         mergeBucket(byMonth, b);
-                    for (const item of res.models.values())
-                        mergeBreakdown(byModel, item);
-                    for (const item of res.projects.values())
-                        mergeBreakdown(byProject, item);
+                    for (const [dKey, inner] of res.dayModels.entries()) {
+                        const dDate = new Date(dKey + 'T12:00:00');
+                        const wKey = this.getIsoWeekKey(dDate);
+                        const mKey = dKey.slice(0, 7);
+                        for (const item of inner.values()) {
+                            mergeBreakdown(scopedModels.all, item);
+                            if (dKey === todayKey)
+                                mergeBreakdown(scopedModels.today, item);
+                            if (wKey === curWeekKey)
+                                mergeBreakdown(scopedModels.week, item);
+                            if (mKey === curMonthKey)
+                                mergeBreakdown(scopedModels.month, item);
+                        }
+                    }
+                    for (const [dKey, inner] of res.dayProjects.entries()) {
+                        const dDate = new Date(dKey + 'T12:00:00');
+                        const wKey = this.getIsoWeekKey(dDate);
+                        const mKey = dKey.slice(0, 7);
+                        for (const item of inner.values()) {
+                            mergeBreakdown(scopedProjects.all, item);
+                            if (dKey === todayKey)
+                                mergeBreakdown(scopedProjects.today, item);
+                            if (wKey === curWeekKey)
+                                mergeBreakdown(scopedProjects.week, item);
+                            if (mKey === curMonthKey)
+                                mergeBreakdown(scopedProjects.month, item);
+                        }
+                    }
                 }
             }
         }
@@ -1194,8 +1237,14 @@ class SessionScanner {
             day: sortDesc(byDay),
             week: sortDesc(byWeek),
             month: sortDesc(byMonth),
-            models: sortByCost(byModel),
-            projects: sortByCost(byProject)
+            models: sortByCost(scopedModels.all),
+            projects: sortByCost(scopedProjects.all),
+            scoped: {
+                today: { models: sortByCost(scopedModels.today), projects: sortByCost(scopedProjects.today) },
+                week: { models: sortByCost(scopedModels.week), projects: sortByCost(scopedProjects.week) },
+                month: { models: sortByCost(scopedModels.month), projects: sortByCost(scopedProjects.month) },
+                all: { models: sortByCost(scopedModels.all), projects: sortByCost(scopedProjects.all) }
+            }
         };
     }
 }

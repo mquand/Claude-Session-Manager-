@@ -1730,15 +1730,34 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
     }
     .stats-chart {
       display: flex;
-      align-items: flex-end;
+      align-items: stretch;
       gap: 4px;
-      height: 84px;
-      padding: 10px 8px 4px;
-      margin-bottom: 10px;
+      height: 112px;
+      padding: 8px 8px 4px;
       background: var(--token-badge-bg);
       border: 1px solid var(--token-badge-border);
       border-radius: 6px;
       overflow-x: auto;
+    }
+    .stats-y-axis {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: flex-end;
+      padding-bottom: 16px;
+      padding-right: 4px;
+      border-right: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.2));
+      font-size: 9px;
+      color: var(--vscode-descriptionForeground);
+      flex-shrink: 0;
+      min-width: 34px;
+    }
+    .stats-bars-wrap {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      flex: 1;
+      min-width: 0;
     }
     .stats-bar-col {
       flex: 1;
@@ -1749,6 +1768,20 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
       align-items: center;
       justify-content: flex-end;
       gap: 3px;
+    }
+    .stats-bar-track {
+      flex: 1;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+    }
+    .stats-bar-val {
+      font-size: 8.5px;
+      color: var(--vscode-descriptionForeground);
+      margin-bottom: 2px;
+      white-space: nowrap;
     }
     .stats-bar {
       width: 100%;
@@ -1761,14 +1794,84 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
     .stats-bar:hover {
       opacity: 0.8;
     }
-    .stats-color-bar {
+    .stats-axis-caption {
+      display: flex;
+      justify-content: space-between;
+      font-size: 9.5px;
+      color: var(--vscode-descriptionForeground);
+      margin: 3px 2px 10px;
+    }
+    .stats-toolbar {
       display: flex;
       align-items: center;
-      justify-content: flex-end;
+      justify-content: space-between;
       gap: 6px;
       margin-bottom: 6px;
       font-size: 10px;
       color: var(--vscode-descriptionForeground);
+      flex-wrap: wrap;
+    }
+    .stats-zoom-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .stats-mini-btn {
+      background: var(--token-badge-bg);
+      color: var(--vscode-foreground);
+      border: 1px solid var(--token-badge-border);
+      border-radius: 4px;
+      padding: 2px 6px;
+      font-size: 10px;
+      cursor: pointer;
+    }
+    .stats-mini-btn.active {
+      background: var(--vscode-button-background);
+      color: var(--vscode-button-foreground);
+      border-color: var(--vscode-button-background);
+    }
+    .stats-color-bar {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .stats-modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      z-index: 9999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+    }
+    .stats-modal-box {
+      width: 100%;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--vscode-editor-background, #1e1e1e);
+      border: 1px solid var(--vscode-panel-border, #334155);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .stats-modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .stats-modal-box .stats-chart {
+      height: 220px;
+    }
+    .stats-modal-box .stats-bar-col {
+      min-width: 32px;
+    }
+    .stats-scope-tabs {
+      display: flex;
+      gap: 4px;
+      margin: 10px 0 6px;
     }
     .stats-color-dot {
       width: 14px;
@@ -2164,6 +2267,9 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
     let tokenStats = savedState.tokenStats || { day: [], week: [], month: [], models: [], projects: [] };
     let statsPeriod = savedState.statsPeriod || 'day';
     let statsChartColor = savedState.statsChartColor || 'emerald';
+    let statsChartLimit = savedState.statsChartLimit || 14;
+    let statsBreakdownScope = savedState.statsBreakdownScope || 'today';
+    let statsModalOpen = false;
     const CHART_THEMES = {
       emerald: 'linear-gradient(180deg, #4ade80, #0284c7)',
       ocean: 'linear-gradient(180deg, #38bdf8, #6366f1)',
@@ -2267,7 +2373,9 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
           sectionState,
           hasWorkspaceWorktrees,
           statsPeriod,
-          statsChartColor
+          statsChartColor,
+          statsChartLimit,
+          statsBreakdownScope
         });
       }, 150);
     }
@@ -2278,8 +2386,8 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
       if (settingsBtn) settingsBtn.title = t('settingsTitle');
       const tabToday = document.getElementById('tabTodayBtn');
       if (tabToday) tabToday.textContent = t('tabToday');
-      const tabAll = document.getElementById('tabAllBtn');
-      if (tabAll) tabAll.textContent = t('tabAll');
+      const tabStats = document.getElementById('tabStatsBtn');
+      if (tabStats) tabStats.textContent = (currentLang === 'en' ? 'Stats' : 'Thống kê');
       if (wsAllText) wsAllText.textContent = t('wsAll');
       if (worktreeFilterLabel) worktreeFilterLabel.textContent = (currentLang === 'en' ? 'Worktree:' : 'Worktree:');
     }
@@ -2608,28 +2716,65 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
         </tr>
       \`).join('');
 
-      const chartRows = rows.slice(0, 14).reverse();
+      const limitCount = statsChartLimit > 0 ? statsChartLimit : rows.length;
+      const chartRows = rows.slice(0, limitCount).reverse();
       const maxCost = Math.max(...chartRows.map(r => r.costUSD || 0), 0.01);
+      const midCost = maxCost / 2;
       const barBg = CHART_THEMES[statsChartColor] || CHART_THEMES.emerald;
       const colorSwatches = Object.entries(CHART_THEMES).map(([k, bg]) =>
         \`<button class="stats-color-dot \${statsChartColor === k ? 'active' : ''}" data-chart-color="\${k}" style="background:\${bg}" title="\${k}"></button>\`
       ).join('');
-      const chartHtml = chartRows.length ? \`
-        <div class="stats-color-bar">
-          <span>\${isEn ? 'Color:' : 'Màu:'}</span>
-          \${colorSwatches}
+      const xAxisTitle = statsPeriod === 'day'
+        ? (isEn ? 'X: Date (DD)' : 'Trục X: Ngày')
+        : (statsPeriod === 'week' ? (isEn ? 'X: ISO Week' : 'Trục X: Tuần (ISO)') : (isEn ? 'X: Month' : 'Trục X: Tháng'));
+      const yAxisTitle = isEn ? 'Y: Cost (USD)' : 'Trục Y: Chi phí (USD)';
+
+      const buildChartInner = (showValues) => \`
+        <div class="stats-y-axis" title="\${yAxisTitle}">
+          <span>$\${maxCost >= 10 ? maxCost.toFixed(0) : maxCost.toFixed(2)}</span>
+          <span>$\${midCost >= 10 ? midCost.toFixed(0) : midCost.toFixed(2)}</span>
+          <span>$0</span>
         </div>
-        <div class="stats-chart">
+        <div class="stats-bars-wrap">
           \${chartRows.map(r => {
-            const pct = Math.max(4, Math.round(((r.costUSD || 0) / maxCost) * 100));
-            const shortLabel = statsPeriod === 'day' ? r.period.slice(8) : r.period;
+            const pct = Math.max(3, Math.round(((r.costUSD || 0) / maxCost) * 100));
+            const shortLabel = showValues ? r.period : (statsPeriod === 'day' ? r.period.slice(8) : r.period);
+            const costLabel = '$' + (r.costUSD >= 10 ? r.costUSD.toFixed(0) : r.costUSD.toFixed(1));
             return \`
               <div class="stats-bar-col" title="\${r.period} | $\${Number(r.costUSD || 0).toFixed(2)} | \${fmtCompact(r.totalTokens)} tokens">
-                <div class="stats-bar" style="height: \${pct}%; background: \${barBg};"></div>
+                <div class="stats-bar-track">
+                  \${showValues ? \`<div class="stats-bar-val">\${costLabel}</div>\` : ''}
+                  <div class="stats-bar" style="height: \${pct}%; background: \${barBg};"></div>
+                </div>
                 <div class="stats-bar-label">\${shortLabel}</div>
               </div>
             \`;
           }).join('')}
+        </div>
+      \`;
+
+      const zoomOptions = [7, 14, 30, 0];
+      const zoomButtons = zoomOptions.map(n => {
+        const lbl = n === 0 ? (isEn ? 'All' : 'Tất cả') : String(n);
+        return \`<button class="stats-mini-btn \${statsChartLimit === n ? 'active' : ''}" data-chart-limit="\${n}">\${lbl}</button>\`;
+      }).join('');
+
+      const chartHtml = chartRows.length ? \`
+        <div class="stats-toolbar">
+          <div class="stats-zoom-group">
+            <span>\${isEn ? 'Range:' : 'Cột:'}</span>
+            \${zoomButtons}
+            <button class="stats-mini-btn" id="statsZoomOpenBtn" title="\${isEn ? 'Expand chart' : 'Phóng to biểu đồ'}">⛶ \${isEn ? 'Zoom' : 'Phóng to'}</button>
+          </div>
+          <div class="stats-color-bar">
+            <span>\${isEn ? 'Color:' : 'Màu:'}</span>
+            \${colorSwatches}
+          </div>
+        </div>
+        <div class="stats-chart">\${buildChartInner(false)}</div>
+        <div class="stats-axis-caption">
+          <span>\${yAxisTitle}</span>
+          <span>\${xAxisTitle}</span>
         </div>
       \` : '';
 
@@ -2675,14 +2820,16 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
           <div class="stats-breakdown">
             <div class="stats-breakdown-title">\${title}</div>
             \${list.map(x => {
-              const pct = Math.max(2, Math.round(((x.costUSD || 0) / totalB) * 100));
+              const rawPct = ((x.costUSD || 0) / totalB) * 100;
+              const barPct = Math.max(2, Math.round(rawPct));
+              const labelPct = rawPct > 0 && rawPct < 1 ? '<1%' : \`\${Math.round(rawPct)}%\`;
               return \`
                 <div class="stats-breakdown-item">
                   <div class="stats-breakdown-head">
                     <span class="stats-breakdown-name" title="\${x.name}">\${x.name}</span>
-                    <span>$\${Number(x.costUSD || 0).toFixed(2)} (\${pct}%)</span>
+                    <span>$\${Number(x.costUSD || 0).toFixed(2)} (\${labelPct})</span>
                   </div>
-                  <div class="stats-breakdown-bar"><div class="stats-breakdown-fill" style="width:\${pct}%"></div></div>
+                  <div class="stats-breakdown-bar"><div class="stats-breakdown-fill" style="width:\${barPct}%"></div></div>
                 </div>
               \`;
             }).join('')}
@@ -2692,8 +2839,34 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
 
       const budgetHtml = renderBudget(isEn ? 'Daily Budget' : 'Ngân sách hôm nay', todayCost, dailyBudgetUSD)
         + renderBudget(isEn ? 'Monthly Budget' : 'Ngân sách tháng này', monthCost, monthlyBudgetUSD);
-      const modelsHtml = renderBreakdown(isEn ? 'Top Models' : 'Chi phí theo Model', tokenStats.models);
-      const projectsHtml = renderBreakdown(isEn ? 'Top Projects' : 'Chi phí theo Project', tokenStats.projects);
+      const scopedData = (tokenStats.scoped && tokenStats.scoped[statsBreakdownScope])
+        || { models: tokenStats.models || [], projects: tokenStats.projects || [] };
+      const scopeLabels = {
+        today: isEn ? 'Today' : 'Hôm nay',
+        week: isEn ? 'Week' : 'Tuần này',
+        month: isEn ? 'Month' : 'Tháng này',
+        all: isEn ? 'All' : 'Tất cả'
+      };
+      const scopeTabsHtml = \`
+        <div class="stats-scope-tabs">
+          \${['today', 'week', 'month', 'all'].map(sc =>
+            \`<button class="stats-mini-btn \${statsBreakdownScope === sc ? 'active' : ''}" data-breakdown-scope="\${sc}">\${scopeLabels[sc]}</button>\`
+          ).join('')}
+        </div>
+      \`;
+      const modelsHtml = renderBreakdown((isEn ? 'Cost by Model' : 'Chi phí theo Model') + \` (\${scopeLabels[statsBreakdownScope]})\`, scopedData.models);
+      const projectsHtml = renderBreakdown((isEn ? 'Cost by Project' : 'Chi phí theo Project') + \` (\${scopeLabels[statsBreakdownScope]})\`, scopedData.projects);
+      const modalHtml = statsModalOpen && chartRows.length ? \`
+        <div class="stats-modal-overlay" id="statsModalOverlay">
+          <div class="stats-modal-box">
+            <div class="stats-modal-head">
+              <span>\${yAxisTitle} — \${xAxisTitle}</span>
+              <button class="stats-mini-btn" id="statsZoomCloseBtn">✕ \${isEn ? 'Close' : 'Đóng'}</button>
+            </div>
+            <div class="stats-chart">\${buildChartInner(true)}</div>
+          </div>
+        </div>
+      \` : '';
 
       const targetEl = statsContainer || contentContainer;
       targetEl.innerHTML = \`
@@ -2736,8 +2909,10 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
             </tbody>
           </table>
         </div>
+        \${scopeTabsHtml}
         \${modelsHtml}
         \${projectsHtml}
+        \${modalHtml}
       \`;
 
       targetEl.querySelectorAll('.stats-subtab-btn').forEach(btn => {
@@ -2754,6 +2929,43 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
           renderTokenStats();
         });
       });
+      targetEl.querySelectorAll('[data-chart-limit]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          statsChartLimit = Number(btn.getAttribute('data-chart-limit'));
+          saveState();
+          renderTokenStats();
+        });
+      });
+      targetEl.querySelectorAll('[data-breakdown-scope]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          statsBreakdownScope = btn.getAttribute('data-breakdown-scope');
+          saveState();
+          renderTokenStats();
+        });
+      });
+      const zoomOpenBtn = targetEl.querySelector('#statsZoomOpenBtn');
+      if (zoomOpenBtn) {
+        zoomOpenBtn.addEventListener('click', () => {
+          statsModalOpen = true;
+          renderTokenStats();
+        });
+      }
+      const zoomCloseBtn = targetEl.querySelector('#statsZoomCloseBtn');
+      if (zoomCloseBtn) {
+        zoomCloseBtn.addEventListener('click', () => {
+          statsModalOpen = false;
+          renderTokenStats();
+        });
+      }
+      const modalOverlay = targetEl.querySelector('#statsModalOverlay');
+      if (modalOverlay) {
+        modalOverlay.addEventListener('click', (e) => {
+          if (e.target === modalOverlay) {
+            statsModalOpen = false;
+            renderTokenStats();
+          }
+        });
+      }
     }
 
     let lastRenderedNonStatsFilter = null;
@@ -3061,7 +3273,6 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
     if (wsBtnCurrent) {
       wsBtnCurrent.addEventListener('click', () => {
         wsMode = 'current';
-        if (message.tokenStats) tokenStats = message.tokenStats;
         saveState();
         renderSessions();
       });
@@ -3070,7 +3281,6 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
     if (wsBtnAll) {
       wsBtnAll.addEventListener('click', () => {
         wsMode = 'all';
-        if (message.tokenStats) tokenStats = message.tokenStats;
         saveState();
         renderSessions();
       });
@@ -3095,7 +3305,6 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
         filterBtns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         currentFilter = btn.getAttribute('data-filter');
-        if (message.tokenStats) tokenStats = message.tokenStats;
         saveState();
         renderSessions();
       });
@@ -3198,14 +3407,12 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
             btn.classList.remove('active');
           }
         });
-        if (message.tokenStats) tokenStats = message.tokenStats;
         saveState();
         renderSessions();
         return;
       }
       if (message.type === 'setWorktreeFilter') {
         currentWorktree = message.branch || null;
-        if (message.tokenStats) tokenStats = message.tokenStats;
         saveState();
         renderSessions();
         return;
@@ -3233,7 +3440,6 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
         if (message.hasWorktrees !== undefined) {
           hasWorkspaceWorktrees = !!message.hasWorktrees;
         }
-        if (message.tokenStats) tokenStats = message.tokenStats;
         saveState();
         renderSessions();
       }

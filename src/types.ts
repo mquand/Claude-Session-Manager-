@@ -56,10 +56,18 @@ export interface TokenBreakdownItem {
   costUSD: number;
 }
 
+export interface ScopedBreakdown {
+  today: { models: TokenBreakdownItem[]; projects: TokenBreakdownItem[] };
+  week: { models: TokenBreakdownItem[]; projects: TokenBreakdownItem[] };
+  month: { models: TokenBreakdownItem[]; projects: TokenBreakdownItem[] };
+  all: { models: TokenBreakdownItem[]; projects: TokenBreakdownItem[] };
+}
+
 export interface TokenStatsSummary {
   day: TokenStatsBucket[];
   week: TokenStatsBucket[];
   month: TokenStatsBucket[];
   models: TokenBreakdownItem[];
   projects: TokenBreakdownItem[];
+  scoped?: ScopedBreakdown;
 }
