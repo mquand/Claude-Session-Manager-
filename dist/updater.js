@@ -48,7 +48,10 @@ class ExtensionUpdater {
         }
         catch (err) {
             if (manual) {
-                vscode.window.showErrorMessage(`Kiểm tra cập nhật thất bại: ${err?.message || err}`);
+                const msg = err?.code === 'ENOTFOUND' || String(err?.message || '').includes('ENOTFOUND')
+                    ? 'Không kết nối được tới GitHub (lỗi DNS/mạng). Vui lòng kiểm tra kết nối mạng hoặc thử lại sau.'
+                    : (err?.message || err);
+                vscode.window.showErrorMessage(`Kiểm tra cập nhật thất bại: ${msg}`);
             }
         }
     }
@@ -82,17 +85,34 @@ class ExtensionUpdater {
             }
         });
     }
-    static getLatestRelease() {
+    static async getLatestRelease() {
+        const url = `https://api.github.com/repos/${this.GITHUB_REPO}/releases/latest`;
+        const headers = {
+            'User-Agent': 'VSCode-Claude-Session-Manager',
+            'Accept': 'application/vnd.github.v3+json'
+        };
+        if (typeof globalThis.fetch === 'function') {
+            try {
+                const res = await globalThis.fetch(url, { headers });
+                if (res.status === 404)
+                    return null;
+                if (!res.ok)
+                    throw new Error(`GitHub API HTTP ${res.status}`);
+                return await res.json();
+            }
+            catch {
+                // Fallback to Node https with IPv4
+            }
+        }
         return new Promise((resolve, reject) => {
             const options = {
                 hostname: 'api.github.com',
                 path: `/repos/${this.GITHUB_REPO}/releases/latest`,
-                headers: {
-                    'User-Agent': 'VSCode-Claude-Session-Manager',
-                    'Accept': 'application/vnd.github.v3+json'
-                }
+                family: 4,
+                timeout: 10000,
+                headers
             };
-            https.get(options, (res) => {
+            const req = https.get(options, (res) => {
                 if (res.statusCode === 404) {
                     return resolve(null);
                 }
@@ -109,16 +129,34 @@ class ExtensionUpdater {
                         reject(e);
                     }
                 });
-            }).on('error', reject);
+            });
+            req.on('timeout', () => req.destroy(new Error('Request timeout')));
+            req.on('error', reject);
         });
     }
-    static downloadWithRedirects(url, destPath, maxRedirects = 5) {
+    static async downloadWithRedirects(url, destPath, maxRedirects = 5) {
+        if (typeof globalThis.fetch === 'function') {
+            try {
+                const res = await globalThis.fetch(url, {
+                    headers: { 'User-Agent': 'VSCode-Claude-Session-Manager' },
+                    redirect: 'follow'
+                });
+                if (!res.ok)
+                    throw new Error(`Tải file thất bại (HTTP ${res.status})`);
+                const buf = Buffer.from(await res.arrayBuffer());
+                await fs.promises.writeFile(destPath, buf);
+                return;
+            }
+            catch {
+                // Fallback to Node https with IPv4
+            }
+        }
         return new Promise((resolve, reject) => {
             if (maxRedirects <= 0) {
                 return reject(new Error('Quá nhiều lần chuyển hướng'));
             }
             const client = url.startsWith('https:') ? https : http;
-            client.get(url, { headers: { 'User-Agent': 'VSCode-Claude-Session-Manager' } }, (res) => {
+            const req = client.get(url, { family: 4, timeout: 15000, headers: { 'User-Agent': 'VSCode-Claude-Session-Manager' } }, (res) => {
                 if (res.statusCode && [301, 302, 307, 308].includes(res.statusCode) && res.headers.location) {
                     return resolve(this.downloadWithRedirects(res.headers.location, destPath, maxRedirects - 1));
                 }
@@ -135,7 +173,9 @@ class ExtensionUpdater {
                     fs.unlink(destPath, () => { });
                     reject(err);
                 });
-            }).on('error', reject);
+            });
+            req.on('timeout', () => req.destroy(new Error('Download timeout')));
+            req.on('error', reject);
         });
     }
     static compareSemver(v1, v2) {
