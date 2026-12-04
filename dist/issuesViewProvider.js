@@ -1660,8 +1660,14 @@ class IssuesViewProvider {
     .stats-summary-val.cost {
       color: #4ade80;
     }
+    .stats-summary-sub {
+      font-size: 9.5px;
+      color: var(--vscode-descriptionForeground);
+      margin-top: 2px;
+    }
     .stats-table-wrap {
-      overflow-x: auto;
+      max-height: 230px;
+      overflow: auto;
       border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.2));
       border-radius: 6px;
     }
@@ -1681,9 +1687,12 @@ class IssuesViewProvider {
       font-weight: 600;
     }
     .stats-table th {
+      position: sticky;
+      top: 0;
+      z-index: 1;
       color: var(--vscode-descriptionForeground);
       font-weight: 600;
-      background: rgba(128,128,128,0.08);
+      background: var(--vscode-sideBar-background, #1e293b);
     }
     .stats-table td.cost {
       color: #4ade80;
@@ -2838,17 +2847,20 @@ class IssuesViewProvider {
         </div>
         \${budgetHtml}
         <div class="stats-summary-grid">
-          <div class="stats-summary-card" title="\${fmtCompact(todayRow.totalTokens)} tokens">
+          <div class="stats-summary-card">
             <div class="stats-summary-label">\${isEn ? 'Today' : 'Hôm nay'}</div>
             <div class="stats-summary-val cost">$\${todayCost.toFixed(2)}</div>
+            <div class="stats-summary-sub">\${fmtCompact(todayRow.totalTokens)} tok</div>
           </div>
-          <div class="stats-summary-card" title="\${fmtCompact(weekRow.totalTokens)} tokens">
+          <div class="stats-summary-card">
             <div class="stats-summary-label">\${isEn ? 'This Week' : 'Tuần này'}</div>
             <div class="stats-summary-val cost">$\${weekCost.toFixed(2)}</div>
+            <div class="stats-summary-sub">\${fmtCompact(weekRow.totalTokens)} tok</div>
           </div>
-          <div class="stats-summary-card" title="\${fmtCompact(monthRow.totalTokens)} tokens">
+          <div class="stats-summary-card">
             <div class="stats-summary-label">\${isEn ? 'This Month' : 'Tháng này'}</div>
             <div class="stats-summary-val cost">$\${monthCost.toFixed(2)}</div>
+            <div class="stats-summary-sub">\${fmtCompact(monthRow.totalTokens)} tok</div>
           </div>
         </div>
         \${chartHtml}
