@@ -1685,6 +1685,15 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
       border: 1px solid var(--token-badge-border);
       border-radius: 6px;
       padding: 6px 8px;
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .stats-summary-card:hover {
+      border-color: var(--vscode-focusBorder, #38bdf8);
+    }
+    .stats-summary-card.active {
+      border-color: var(--vscode-button-background, #0284c7);
+      box-shadow: inset 0 0 0 1px var(--vscode-button-background, #0284c7);
     }
     .stats-summary-label {
       font-size: 10px;
@@ -1932,6 +1941,9 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
       padding: 8px;
     }
     .stats-breakdown-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
       font-size: 11px;
       font-weight: 600;
       color: var(--vscode-descriptionForeground);
@@ -2804,7 +2816,12 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
       const monthRow = (tokenStats.month || []).find(r => r.period === monthKey) || { costUSD: 0, totalTokens: 0 };
       const todayCost = todayRow.costUSD || 0;
       const weekCost = weekRow.costUSD || 0;
-      const monthCost = monthRow.costUSD || 0;
+      const syncTokensBadge = (tokCount) => {
+        if (wsTokensNum && typeof tokCount === 'number' && tokCount > 0) {
+          wsTokensNum.textContent = fmtCompact(tokCount);
+        }
+      };
+      syncTokensBadge(todayRow.totalTokens);
 
       const renderBudget = (label, spent, limit) => {
         if (!limit || limit <= 0) return '';
@@ -2821,13 +2838,16 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
         \`;
       };
 
-      const renderBreakdown = (title, items) => {
+      const renderBreakdown = (title, items, showAllToggle) => {
         const list = (items || []).slice(0, 5);
         if (!list.length) return '';
         const totalB = items.reduce((s, x) => s + (x.costUSD || 0), 0) || 1;
+        const allBtn = showAllToggle
+          ? \`<button class="stats-mini-btn \${statsBreakdownScope === 'all' ? 'active' : ''}" data-breakdown-scope="all">\${isEn ? 'All' : 'Tất cả'}</button>\`
+          : '';
         return \`
           <div class="stats-breakdown">
-            <div class="stats-breakdown-title">\${title}</div>
+            <div class="stats-breakdown-title"><span>\${title}</span>\${allBtn}</div>
             \${list.map(x => {
               const rawPct = ((x.costUSD || 0) / totalB) * 100;
               const barPct = Math.max(2, Math.round(rawPct));
@@ -2846,6 +2866,7 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
         \`;
       };
 
+      const monthCost = monthRow.costUSD || 0;
       const budgetHtml = renderBudget(isEn ? 'Daily Budget' : 'Ngân sách hôm nay', todayCost, dailyBudgetUSD)
         + renderBudget(isEn ? 'Monthly Budget' : 'Ngân sách tháng này', monthCost, monthlyBudgetUSD);
       const scopedData = (tokenStats.scoped && tokenStats.scoped[statsBreakdownScope])
@@ -2856,15 +2877,8 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
         month: isEn ? 'Month' : 'Tháng này',
         all: isEn ? 'All' : 'Tất cả'
       };
-      const scopeTabsHtml = \`
-        <div class="stats-scope-tabs">
-          \${['today', 'week', 'month', 'all'].map(sc =>
-            \`<button class="stats-mini-btn \${statsBreakdownScope === sc ? 'active' : ''}" data-breakdown-scope="\${sc}">\${scopeLabels[sc]}</button>\`
-          ).join('')}
-        </div>
-      \`;
-      const modelsHtml = renderBreakdown((isEn ? 'Cost by Model' : 'Chi phí theo Model') + \` (\${scopeLabels[statsBreakdownScope]})\`, scopedData.models);
-      const projectsHtml = renderBreakdown((isEn ? 'Cost by Project' : 'Chi phí theo Project') + \` (\${scopeLabels[statsBreakdownScope]})\`, scopedData.projects);
+      const modelsHtml = renderBreakdown((isEn ? 'Cost by Model' : 'Chi phí theo Model') + \` (\${scopeLabels[statsBreakdownScope]})\`, scopedData.models, true);
+      const projectsHtml = renderBreakdown((isEn ? 'Cost by Project' : 'Chi phí theo Project') + \` (\${scopeLabels[statsBreakdownScope]})\`, scopedData.projects, false);
       const modalHtml = statsModalOpen && chartRows.length ? \`
         <div class="stats-modal-overlay" id="statsModalOverlay">
           <div class="stats-modal-box">
@@ -2886,17 +2900,17 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
         </div>
         \${budgetHtml}
         <div class="stats-summary-grid">
-          <div class="stats-summary-card">
+          <div class="stats-summary-card \${statsBreakdownScope === 'today' ? 'active' : ''}" data-breakdown-scope="today">
             <div class="stats-summary-label">\${isEn ? 'Today' : 'Hôm nay'}</div>
             <div class="stats-summary-val cost">$\${todayCost.toFixed(2)}</div>
             <div class="stats-summary-sub">\${fmtCompact(todayRow.totalTokens)} tok</div>
           </div>
-          <div class="stats-summary-card">
+          <div class="stats-summary-card \${statsBreakdownScope === 'week' ? 'active' : ''}" data-breakdown-scope="week">
             <div class="stats-summary-label">\${isEn ? 'This Week' : 'Tuần này'}</div>
             <div class="stats-summary-val cost">$\${weekCost.toFixed(2)}</div>
             <div class="stats-summary-sub">\${fmtCompact(weekRow.totalTokens)} tok</div>
           </div>
-          <div class="stats-summary-card">
+          <div class="stats-summary-card \${statsBreakdownScope === 'month' ? 'active' : ''}" data-breakdown-scope="month">
             <div class="stats-summary-label">\${isEn ? 'This Month' : 'Tháng này'}</div>
             <div class="stats-summary-val cost">$\${monthCost.toFixed(2)}</div>
             <div class="stats-summary-sub">\${fmtCompact(monthRow.totalTokens)} tok</div>
@@ -2921,7 +2935,6 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
             </tbody>
           </table>
         </div>
-        \${scopeTabsHtml}
         \${modelsHtml}
         \${projectsHtml}
         \${modalHtml}
@@ -2930,6 +2943,7 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
       targetEl.querySelectorAll('.stats-subtab-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           statsPeriod = btn.getAttribute('data-stats-period');
+          statsBreakdownScope = statsPeriod === 'day' ? 'today' : statsPeriod;
           saveState();
           renderTokenStats();
         });
@@ -2986,11 +3000,15 @@ export class IssuesViewProvider implements vscode.WebviewViewProvider {
         updateLanguageUI();
         filterBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-filter') === currentFilter));
         if (currentFilter === 'stats') {
+          if (workspaceBar) workspaceBar.style.display = 'none';
+          if (searchInput) searchInput.style.display = 'none';
+          if (worktreeFilterRow) worktreeFilterRow.style.display = 'none';
           if (contentContainer) contentContainer.style.display = 'none';
           if (statsContainer) statsContainer.style.display = 'block';
           renderTokenStats();
           return;
         }
+        if (searchInput) searchInput.style.display = '';
         if (statsContainer) statsContainer.style.display = 'none';
         if (contentContainer) contentContainer.style.display = 'block';
         const query = (searchInput ? searchInput.value : '').toLowerCase().trim();
