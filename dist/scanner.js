@@ -938,6 +938,151 @@ class SessionScanner {
             return null;
         }
     }
+    static getModelPricing(model) {
+        const m = (model || '').toLowerCase();
+        if (m.includes('opus-5-5'))
+            return [4.0, 20.0, 0.2, 5.0, 8.0];
+        if (m.includes('sonnet-5-5'))
+            return [2.0, 10.0, 0.1, 2.5, 4.0];
+        if (m.includes('haiku-5-5'))
+            return [0.1, 0.5, 0.01, 0.125, 0.2];
+        if (m.includes('opus-4'))
+            return [15.0, 75.0, 1.5, 18.75, 30.0];
+        if (m.includes('sonnet-4') || m.includes('3-5-sonnet'))
+            return [3.0, 15.0, 0.3, 3.75, 6.0];
+        if (m.includes('haiku-4') || m.includes('3-5-haiku'))
+            return [0.8, 4.0, 0.08, 1.0, 1.6];
+        if (m.includes('opus'))
+            return [4.0, 20.0, 0.2, 5.0, 8.0];
+        if (m.includes('haiku'))
+            return [0.1, 0.5, 0.01, 0.125, 0.2];
+        return [2.0, 10.0, 0.1, 2.5, 4.0];
+    }
+    static getIsoWeekKey(date) {
+        const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+        const dayNum = d.getUTCDay() || 7;
+        d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+        const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+        const weekNo = Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+        return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+    }
+    static async scanTokenStats(customStoragePath) {
+        const baseDir = customStoragePath && customStoragePath.trim()
+            ? customStoragePath.trim()
+            : path.join(os.homedir(), '.claude');
+        const projectsDir = path.join(baseDir, 'projects');
+        const byDay = new Map();
+        const byWeek = new Map();
+        const byMonth = new Map();
+        const seenIds = new Set();
+        const addBucket = (map, period, inp, out, cr, cw, cost) => {
+            let b = map.get(period);
+            if (!b) {
+                b = {
+                    period,
+                    requests: 0,
+                    inputTokens: 0,
+                    outputTokens: 0,
+                    cacheReadTokens: 0,
+                    cacheWriteTokens: 0,
+                    totalTokens: 0,
+                    costUSD: 0
+                };
+                map.set(period, b);
+            }
+            b.requests += 1;
+            b.inputTokens += inp;
+            b.outputTokens += out;
+            b.cacheReadTokens += cr;
+            b.cacheWriteTokens += cw;
+            b.totalTokens += inp + out + cr + cw;
+            b.costUSD += cost;
+        };
+        try {
+            const projectFolders = await fs.promises.readdir(projectsDir, { withFileTypes: true });
+            for (const folder of projectFolders) {
+                if (!folder.isDirectory())
+                    continue;
+                const folderPath = path.join(projectsDir, folder.name);
+                let entries;
+                try {
+                    entries = await fs.promises.readdir(folderPath, { withFileTypes: true });
+                }
+                catch {
+                    continue;
+                }
+                for (const entry of entries) {
+                    if (!entry.isFile() || !entry.name.endsWith('.jsonl'))
+                        continue;
+                    const filePath = path.join(folderPath, entry.name);
+                    let content;
+                    try {
+                        content = await fs.promises.readFile(filePath, 'utf-8');
+                    }
+                    catch {
+                        continue;
+                    }
+                    const lines = content.split('\n');
+                    for (const rawLine of lines) {
+                        const line = rawLine.trim();
+                        if (!line)
+                            continue;
+                        let d;
+                        try {
+                            d = JSON.parse(line);
+                        }
+                        catch {
+                            continue;
+                        }
+                        const msg = d?.message;
+                        if (!msg || typeof msg !== 'object' || !msg.usage)
+                            continue;
+                        const msgId = msg.id || d.uuid;
+                        if (msgId) {
+                            if (seenIds.has(msgId))
+                                continue;
+                            seenIds.add(msgId);
+                        }
+                        if (!d.timestamp)
+                            continue;
+                        const dt = new Date(d.timestamp);
+                        if (isNaN(dt.getTime()))
+                            continue;
+                        const u = msg.usage;
+                        const inp = Number(u.input_tokens) || 0;
+                        const out = Number(u.output_tokens) || 0;
+                        const cr = Number(u.cache_read_input_tokens) || 0;
+                        const cc = u.cache_creation || {};
+                        const cw5 = cc.ephemeral_5m_input_tokens !== undefined
+                            ? (Number(cc.ephemeral_5m_input_tokens) || 0)
+                            : (Number(u.cache_creation_input_tokens) || 0);
+                        const cw1 = Number(cc.ephemeral_1h_input_tokens) || 0;
+                        const cw = Number(u.cache_creation_input_tokens) || (cw5 + cw1);
+                        const [pIn, pOut, pCr, pCw5, pCw1] = this.getModelPricing(msg.model || '');
+                        const cost = (inp * pIn + out * pOut + cr * pCr + cw5 * pCw5 + cw1 * pCw1) / 1_000_000;
+                        const y = dt.getFullYear();
+                        const m = String(dt.getMonth() + 1).padStart(2, '0');
+                        const day = String(dt.getDate()).padStart(2, '0');
+                        const dayKey = `${y}-${m}-${day}`;
+                        const weekKey = this.getIsoWeekKey(dt);
+                        const monthKey = `${y}-${m}`;
+                        addBucket(byDay, dayKey, inp, out, cr, cw, cost);
+                        addBucket(byWeek, weekKey, inp, out, cr, cw, cost);
+                        addBucket(byMonth, monthKey, inp, out, cr, cw, cost);
+                    }
+                }
+            }
+        }
+        catch {
+            // Ignore if storage directory does not exist
+        }
+        const sortDesc = (map) => Array.from(map.values()).sort((a, b) => b.period.localeCompare(a.period));
+        return {
+            day: sortDesc(byDay),
+            week: sortDesc(byWeek),
+            month: sortDesc(byMonth)
+        };
+    }
 }
 exports.SessionScanner = SessionScanner;
 //# sourceMappingURL=scanner.js.map

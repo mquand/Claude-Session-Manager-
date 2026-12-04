@@ -37,3 +37,20 @@ export interface ScanOptions {
   hiddenSessionIds?: Set<string>;
   dbPathHint?: string;
 }
+
+export interface TokenStatsBucket {
+  period: string;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  costUSD: number;
+}
+
+export interface TokenStatsSummary {
+  day: TokenStatsBucket[];
+  week: TokenStatsBucket[];
+  month: TokenStatsBucket[];
+}

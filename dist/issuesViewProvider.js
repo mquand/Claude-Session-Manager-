@@ -626,6 +626,8 @@ class IssuesViewProvider {
             else {
                 view.badge = undefined;
             }
+            const customStoragePath = vscode.workspace.getConfiguration('claudeSessionManager').get('storagePath');
+            const tokenStats = await scanner_1.SessionScanner.scanTokenStats(customStoragePath);
             view.webview.postMessage({
                 type: 'updateSessions',
                 sessions: groupedSessions,
@@ -633,7 +635,8 @@ class IssuesViewProvider {
                 currentWorkspace,
                 lang,
                 worktreeFilter: this._currentWorktreeFilter,
-                hasWorktrees: this.checkHasWorktrees()
+                hasWorktrees: this.checkHasWorktrees(),
+                tokenStats
             });
         }
         const todayCount = groupedSessions.filter(s => s.updatedAt >= startOfToday.getTime()).length;
@@ -1600,6 +1603,119 @@ class IssuesViewProvider {
       color: var(--text-muted);
       font-size: 10.5px;
     }
+    .stats-subtabs {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .stats-subtab-btn {
+      flex: 1;
+      padding: 5px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      border-radius: 6px;
+      border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25));
+      background: transparent;
+      color: var(--vscode-descriptionForeground);
+      cursor: pointer;
+    }
+    .stats-subtab-btn.active {
+      background: var(--vscode-button-background);
+      color: var(--vscode-button-foreground);
+      border-color: var(--vscode-button-background);
+    }
+    .stats-summary-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .stats-summary-card {
+      background: var(--token-badge-bg);
+      border: 1px solid var(--token-badge-border);
+      border-radius: 6px;
+      padding: 6px 8px;
+    }
+    .stats-summary-label {
+      font-size: 10px;
+      color: var(--vscode-descriptionForeground);
+    }
+    .stats-summary-val {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--token-badge-num);
+      margin-top: 2px;
+    }
+    .stats-summary-val.cost {
+      color: #4ade80;
+    }
+    .stats-table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.2));
+      border-radius: 6px;
+    }
+    .stats-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+    }
+    .stats-table th, .stats-table td {
+      padding: 6px 8px;
+      text-align: right;
+      border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.15));
+      white-space: nowrap;
+    }
+    .stats-table th:first-child, .stats-table td:first-child {
+      text-align: left;
+      font-weight: 600;
+    }
+    .stats-table th {
+      color: var(--vscode-descriptionForeground);
+      font-weight: 600;
+      background: rgba(128,128,128,0.08);
+    }
+    .stats-table td.cost {
+      color: #4ade80;
+      font-weight: 600;
+    }
+    .stats-chart {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 84px;
+      padding: 10px 8px 4px;
+      margin-bottom: 10px;
+      background: var(--token-badge-bg);
+      border: 1px solid var(--token-badge-border);
+      border-radius: 6px;
+      overflow-x: auto;
+    }
+    .stats-bar-col {
+      flex: 1;
+      min-width: 18px;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 3px;
+    }
+    .stats-bar {
+      width: 100%;
+      max-width: 24px;
+      min-height: 2px;
+      border-radius: 3px 3px 0 0;
+      background: linear-gradient(180deg, #4ade80, #0284c7);
+      transition: opacity 0.15s;
+    }
+    .stats-bar:hover {
+      opacity: 0.8;
+    }
+    .stats-bar-label {
+      font-size: 9px;
+      color: var(--vscode-descriptionForeground);
+      white-space: nowrap;
+    }
 
     .sub-sessions-toggle {
       display: inline-flex;
@@ -1869,10 +1985,11 @@ class IssuesViewProvider {
     </div>
   </div>
 
-  <!-- 2 Tab Lọc: Hôm nay & Tất cả -->
+  <!-- 3 Tab Lọc: Hôm nay, Tất cả & Thống kê -->
   <div class="filter-tabs">
     <button class="filter-btn active" data-filter="today" id="tabTodayBtn">Hôm nay</button>
     <button class="filter-btn" data-filter="all" id="tabAllBtn">Tất cả</button>
+    <button class="filter-btn" data-filter="stats" id="tabStatsBtn">Thống kê</button>
   </div>
 
   <div id="contentContainer">
@@ -1906,7 +2023,9 @@ class IssuesViewProvider {
     let allSessions = Array.isArray(savedState.sessions) ? savedState.sessions : [];
     let reviewedIds = new Set(Array.isArray(savedState.reviewedIds) ? savedState.reviewedIds : []);
     let expandedGroupIds = new Set(Array.isArray(savedState.expandedGroupIds) ? savedState.expandedGroupIds : []);
-    let currentFilter = (savedState.currentFilter === 'all') ? 'all' : 'today';
+    let currentFilter = (savedState.currentFilter === 'all' || savedState.currentFilter === 'stats') ? savedState.currentFilter : 'today';
+    let tokenStats = savedState.tokenStats || { day: [], week: [], month: [] };
+    let statsPeriod = savedState.statsPeriod || 'day';
     let currentWorkspace = savedState.currentWorkspace || null;
     let currentWorktree = savedState.currentWorktree || null;
     let hasWorkspaceWorktrees = savedState.hasWorkspaceWorktrees || false;
@@ -2301,9 +2420,117 @@ class IssuesViewProvider {
       }
     }
 
+    function renderTokenStats() {
+      const rows = (tokenStats && tokenStats[statsPeriod]) || [];
+      const totCost = rows.reduce((s, r) => s + (r.costUSD || 0), 0);
+      const totTok = rows.reduce((s, r) => s + (r.totalTokens || 0), 0);
+      const totReq = rows.reduce((s, r) => s + (r.requests || 0), 0);
+      const fmtNum = n => Number(n || 0).toLocaleString('en-US');
+      const fmtCompact = n => {
+        if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+        if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+        if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+        return String(n || 0);
+      };
+      const isEn = currentLang === 'en';
+      const labels = {
+        day: isEn ? 'Daily' : 'Theo ngày',
+        week: isEn ? 'Weekly' : 'Theo tuần',
+        month: isEn ? 'Monthly' : 'Theo tháng',
+        totalCost: isEn ? 'Total Cost' : 'Tổng Cost',
+        totalTokens: isEn ? 'Total Tokens' : 'Tổng Token',
+        requests: 'Requests',
+        period: isEn ? 'Period' : 'Thời gian',
+        empty: isEn ? 'No token usage data found' : 'Chưa có dữ liệu token'
+      };
+      const rowsHtml = rows.map(r => \`
+        <tr>
+          <td>\${r.period}</td>
+          <td>\${fmtNum(r.requests)}</td>
+          <td title="\${fmtNum(r.inputTokens)}">\${fmtCompact(r.inputTokens)}</td>
+          <td title="\${fmtNum(r.outputTokens)}">\${fmtCompact(r.outputTokens)}</td>
+          <td title="\${fmtNum(r.cacheReadTokens)}">\${fmtCompact(r.cacheReadTokens)}</td>
+          <td title="\${fmtNum(r.cacheWriteTokens)}">\${fmtCompact(r.cacheWriteTokens)}</td>
+          <td title="\${fmtNum(r.totalTokens)}">\${fmtCompact(r.totalTokens)}</td>
+          <td class="cost">$\${Number(r.costUSD || 0).toFixed(2)}</td>
+        </tr>
+      \`).join('');
+
+      const chartRows = rows.slice(0, 14).reverse();
+      const maxCost = Math.max(...chartRows.map(r => r.costUSD || 0), 0.01);
+      const chartHtml = chartRows.length ? \`
+        <div class="stats-chart">
+          \${chartRows.map(r => {
+            const pct = Math.max(4, Math.round(((r.costUSD || 0) / maxCost) * 100));
+            const shortLabel = statsPeriod === 'day' ? r.period.slice(5) : r.period;
+            return \`
+              <div class="stats-bar-col" title="\${r.period} | $\${Number(r.costUSD || 0).toFixed(2)} | \${fmtCompact(r.totalTokens)} tokens">
+                <div class="stats-bar" style="height: \${pct}%"></div>
+                <div class="stats-bar-label">\${shortLabel}</div>
+              </div>
+            \`;
+          }).join('')}
+        </div>
+      \` : '';
+
+      contentContainer.innerHTML = \`
+        <div class="stats-subtabs">
+          <button class="stats-subtab-btn \${statsPeriod === 'day' ? 'active' : ''}" data-stats-period="day">\${labels.day}</button>
+          <button class="stats-subtab-btn \${statsPeriod === 'week' ? 'active' : ''}" data-stats-period="week">\${labels.week}</button>
+          <button class="stats-subtab-btn \${statsPeriod === 'month' ? 'active' : ''}" data-stats-period="month">\${labels.month}</button>
+        </div>
+        <div class="stats-summary-grid">
+          <div class="stats-summary-card">
+            <div class="stats-summary-label">\${labels.totalCost}</div>
+            <div class="stats-summary-val cost">$\${totCost.toFixed(2)}</div>
+          </div>
+          <div class="stats-summary-card">
+            <div class="stats-summary-label">\${labels.totalTokens}</div>
+            <div class="stats-summary-val">\${fmtCompact(totTok)}</div>
+          </div>
+          <div class="stats-summary-card">
+            <div class="stats-summary-label">\${labels.requests}</div>
+            <div class="stats-summary-val">\${fmtNum(totReq)}</div>
+          </div>
+        </div>
+        \${chartHtml}
+        <div class="stats-table-wrap">
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>\${labels.period}</th>
+                <th>Reqs</th>
+                <th>In</th>
+                <th>Out</th>
+                <th>CacheR</th>
+                <th>CacheW</th>
+                <th>Total</th>
+                <th>Cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              \${rowsHtml || \`<tr><td colspan="8" style="text-align:center;color:var(--vscode-descriptionForeground);">\${labels.empty}</td></tr>\`}
+            </tbody>
+          </table>
+        </div>
+      \`;
+
+      contentContainer.querySelectorAll('.stats-subtab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          statsPeriod = btn.getAttribute('data-stats-period');
+          saveState();
+          renderTokenStats();
+        });
+      });
+    }
+
     function renderSessions() {
       try {
         updateLanguageUI();
+        if (currentFilter === 'stats') {
+          renderTokenStats();
+          return;
+        }
         const query = (searchInput ? searchInput.value : '').toLowerCase().trim();
         const startOfToday = new Date();
         startOfToday.setHours(0, 0, 0, 0);
@@ -2596,6 +2823,7 @@ class IssuesViewProvider {
     if (wsBtnCurrent) {
       wsBtnCurrent.addEventListener('click', () => {
         wsMode = 'current';
+        if (message.tokenStats) tokenStats = message.tokenStats;
         saveState();
         renderSessions();
       });
@@ -2604,6 +2832,7 @@ class IssuesViewProvider {
     if (wsBtnAll) {
       wsBtnAll.addEventListener('click', () => {
         wsMode = 'all';
+        if (message.tokenStats) tokenStats = message.tokenStats;
         saveState();
         renderSessions();
       });
@@ -2628,6 +2857,7 @@ class IssuesViewProvider {
         filterBtns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         currentFilter = btn.getAttribute('data-filter');
+        if (message.tokenStats) tokenStats = message.tokenStats;
         saveState();
         renderSessions();
       });
@@ -2730,12 +2960,14 @@ class IssuesViewProvider {
             btn.classList.remove('active');
           }
         });
+        if (message.tokenStats) tokenStats = message.tokenStats;
         saveState();
         renderSessions();
         return;
       }
       if (message.type === 'setWorktreeFilter') {
         currentWorktree = message.branch || null;
+        if (message.tokenStats) tokenStats = message.tokenStats;
         saveState();
         renderSessions();
         return;
@@ -2757,6 +2989,7 @@ class IssuesViewProvider {
         if (message.hasWorktrees !== undefined) {
           hasWorkspaceWorktrees = !!message.hasWorktrees;
         }
+        if (message.tokenStats) tokenStats = message.tokenStats;
         saveState();
         renderSessions();
       }
